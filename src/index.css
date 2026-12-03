@@ -52,9 +52,9 @@
 .tv-focus:focus-visible,
 button:focus-visible,
 [role="button"]:focus-visible {
-  outline: 3px solid #38BDF8;
+  outline: 3px solid #C084FC;
   outline-offset: 2px;
-  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.25);
+  box-shadow: 0 0 0 6px rgba(168, 85, 247, 0.3);
   z-index: 15;
 }
 

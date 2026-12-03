@@ -59,7 +59,7 @@ function ChannelWhiteTile({
           onPlay();
         }
       }}
-      className="tv-focus group relative aspect-square rounded-[22px] bg-white overflow-hidden shadow-lg border border-white/10 hover:ring-2 hover:ring-[#00A8C6] transition-transform duration-150 hover:scale-[1.02] cursor-pointer select-none"
+      className="tv-focus group relative aspect-square rounded-[22px] bg-white overflow-hidden shadow-lg border border-white/10 hover:ring-2 hover:ring-[#A855F7] transition-transform duration-150 hover:scale-[1.02] cursor-pointer select-none"
     >
       {/* Centered Channel Logo or Clean Emblem on Crisp White Tile */}
       <div className="w-full h-full flex items-center justify-center p-4 pb-10">
@@ -74,7 +74,7 @@ function ChannelWhiteTile({
           />
         ) : (
           <div className="flex flex-col items-center justify-center gap-1.5 text-slate-900">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#006B7D] to-[#1D4ED8] flex items-center justify-center shadow-sm">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#D926B8] flex items-center justify-center shadow-sm">
               <Tv className="w-6 h-6 text-white" />
             </div>
             <span className="font-display text-sm font-extrabold tracking-tight text-slate-800 text-center px-1">
@@ -103,7 +103,7 @@ function ChannelWhiteTile({
 
       {/* Hover Play Indicator */}
       <div className="pointer-events-none absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-        <span className="w-11 h-11 rounded-full bg-[#006B7D]/95 text-white flex items-center justify-center shadow-xl">
+        <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center shadow-xl">
           <Play className="w-5 h-5 fill-current ml-0.5" />
         </span>
       </div>
@@ -426,9 +426,9 @@ export function LiveTvScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('ALL')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ALL'
-                  ? 'bg-[#006B7D] text-white font-semibold'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
@@ -441,9 +441,9 @@ export function LiveTvScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('FAV')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'FAV'
-                  ? 'bg-[#006B7D] text-white font-semibold'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
@@ -456,9 +456,9 @@ export function LiveTvScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('RECENT')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'RECENT'
-                  ? 'bg-[#006B7D] text-white font-semibold'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
@@ -480,9 +480,9 @@ export function LiveTvScreen() {
                   key={cat.categoryId}
                   type="button"
                   onClick={() => handleSelectCategory(cat.categoryId, cat.isAdult)}
-                  className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                     selectedCategoryId === cat.categoryId
-                      ? 'bg-[#006B7D] text-white font-semibold'
+                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                       : 'text-slate-100 hover:bg-white/10'
                   }`}
                 >
@@ -527,14 +527,14 @@ export function LiveTvScreen() {
             )}
 
             {/* Toggle Grid (Screenshot 2) vs Split Preview Player */}
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-900 border border-white/10">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0D0D0D] border border-white/10">
               <button
                 type="button"
                 onClick={() => setViewMode('grid')}
                 title="Kanal Izgarası"
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-md transition-all cursor-pointer ${
                   viewMode === 'grid'
-                    ? 'bg-[#006B7D] text-white'
+                    ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -544,9 +544,9 @@ export function LiveTvScreen() {
                 type="button"
                 onClick={() => setViewMode('split')}
                 title="Canlı Önizleme Modu"
-                className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-md transition-all cursor-pointer ${
                   viewMode === 'split'
-                    ? 'bg-[#006B7D] text-white'
+                    ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -555,14 +555,14 @@ export function LiveTvScreen() {
             </div>
 
             {activeProfile?.type === 'xtream' && (
-              <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-900 border border-white/10">
+              <div className="hidden sm:flex items-center gap-0.5 p-0.5 rounded-lg bg-[#0D0D0D] border border-white/10">
                 <button
                   type="button"
                   onClick={() => updateSettings({streamFormat: 'ts'})}
                   title="Hızlı MPEG-TS (.ts) kanal geçişi"
-                  className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold whitespace-nowrap transition-all cursor-pointer ${
                     settings.streamFormat === 'ts'
-                      ? 'bg-[#006B7D] text-white'
+                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -572,9 +572,9 @@ export function LiveTvScreen() {
                   type="button"
                   onClick={() => updateSettings({streamFormat: 'm3u8'})}
                   title="Adaptif HLS (.m3u8) akış"
-                  className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`px-2 py-1 rounded-md text-[11px] font-mono font-semibold whitespace-nowrap transition-all cursor-pointer ${
                     settings.streamFormat === 'm3u8'
-                      ? 'bg-[#006B7D] text-white'
+                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white shadow-sm'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -655,7 +655,7 @@ export function LiveTvScreen() {
                         setMenuOpen(false);
                       }}
                       className={`w-full px-4 py-2 text-left hover:bg-white/10 cursor-pointer ${
-                        sortBy === val ? 'text-teal-400 font-semibold' : 'text-slate-200'
+                        sortBy === val ? 'text-fuchsia-400 font-semibold' : 'text-slate-200'
                       }`}
                     >
                       {label}
@@ -702,8 +702,10 @@ export function LiveTvScreen() {
                     onClick={() => handleSplitChannelClick(ch)}
                     onDoubleClick={() => handleSplitChannelDoubleClick(ch)}
                     title="Tam ekran için çift tıklayın"
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-left transition-colors cursor-pointer ${
-                      active ? 'bg-[#006B7D] text-white font-semibold' : 'hover:bg-white/10 text-slate-200'
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-left transition-all cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                        : 'hover:bg-white/10 text-slate-200'
                     }`}
                   >
                     <span className="w-7 text-xs font-mono tabular-nums opacity-75 text-right shrink-0">
@@ -774,7 +776,7 @@ export function LiveTvScreen() {
                       <button
                         type="button"
                         onClick={triggerSplitFullscreen}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006B7D] hover:bg-[#008299] text-white text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)] transition-all cursor-pointer"
                       >
                         <Maximize2 className="w-3.5 h-3.5" />
                         {t('fullscreen')}
@@ -784,7 +786,7 @@ export function LiveTvScreen() {
 
                   <div className="shrink-0 p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4 bg-black">
                     <div className="rounded-xl bg-[#0A0A0A] border border-white/10 p-4">
-                      <div className="text-xs font-semibold text-teal-400 mb-1">
+                      <div className="text-xs font-semibold text-fuchsia-400 mb-1">
                         {t('nowPlaying')}
                       </div>
                       {currentNow ? (
@@ -854,7 +856,7 @@ export function LiveTvScreen() {
                 setPinError(false);
               }}
               placeholder="••••"
-              className="w-full text-center tracking-[0.5em] font-mono text-xl px-4 py-3 rounded-lg bg-black border border-white/15 text-white focus:outline-none focus:border-teal-500"
+              className="w-full text-center tracking-[0.5em] font-mono text-xl px-4 py-3 rounded-lg bg-black border border-white/15 text-white focus:outline-none focus:border-violet-500"
             />
             {pinError && <p className="text-xs text-rose-400">{t('wrongPin')}</p>}
             <div className="flex justify-end gap-2 pt-2">
@@ -867,7 +869,7 @@ export function LiveTvScreen() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-[#006B7D] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
               >
                 {t('unlock')}
               </button>

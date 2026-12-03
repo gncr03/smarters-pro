@@ -218,7 +218,7 @@ export function SeriesScreen() {
               </div>
 
               {activeSeries.genre && (
-                <p className="text-xs text-teal-400 font-medium">{activeSeries.genre}</p>
+                <p className="text-xs text-fuchsia-400 font-medium">{activeSeries.genre}</p>
               )}
 
               {activeSeries.plot && (
@@ -240,9 +240,9 @@ export function SeriesScreen() {
                   key={sKey}
                   type="button"
                   onClick={() => setActiveSeason(sKey)}
-                  className={`px-4 py-2 rounded-full text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`px-4 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${
                     activeSeason === sKey
-                      ? 'bg-[#006B7D] text-white'
+                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                       : 'bg-slate-900 border border-slate-800 text-slate-300 hover:text-white'
                   }`}
                 >
@@ -275,7 +275,7 @@ export function SeriesScreen() {
                         poster: ep.stillUrl || activeSeries.poster,
                       })
                     }
-                    className="group flex items-center gap-4 p-3.5 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-teal-500/60 text-left transition-colors cursor-pointer"
+                    className="group flex items-center gap-4 p-3.5 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-fuchsia-500/60 text-left transition-colors cursor-pointer"
                   >
                     <div className="relative w-32 aspect-video rounded-lg overflow-hidden bg-slate-950 shrink-0">
                       <MediaPoster
@@ -285,14 +285,14 @@ export function SeriesScreen() {
                         className="w-full h-full object-cover"
                       />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <span className="w-8 h-8 rounded-full bg-[#006B7D] text-white flex items-center justify-center">
+                        <span className="w-8 h-8 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center">
                           <Play className="w-4 h-4 fill-current ml-0.5" />
                         </span>
                       </div>
                     </div>
 
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs font-mono tabular-nums text-teal-400">
+                      <div className="text-xs font-mono tabular-nums text-fuchsia-400">
                         {t('episode')} {ep.episodeNum}
                         {ep.duration ? ` · ${ep.duration}` : ''}
                       </div>
@@ -359,9 +359,9 @@ export function SeriesScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('ALL')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ALL'
-                  ? 'bg-[#006B7D] text-white font-semibold'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
@@ -374,9 +374,9 @@ export function SeriesScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('FAV')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'FAV'
-                  ? 'bg-[#006B7D] text-white font-semibold'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
@@ -389,9 +389,9 @@ export function SeriesScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('ADDED')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ADDED'
-                  ? 'bg-[#006B7D] text-white font-semibold'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
@@ -408,9 +408,9 @@ export function SeriesScreen() {
                   key={cat.categoryId}
                   type="button"
                   onClick={() => setSelectedCategoryId(cat.categoryId)}
-                  className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                     selectedCategoryId === cat.categoryId
-                      ? 'bg-[#006B7D] text-white font-semibold'
+                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
                       : 'text-slate-100 hover:bg-white/10'
                   }`}
                 >
@@ -521,7 +521,7 @@ export function SeriesScreen() {
                         setMenuOpen(false);
                       }}
                       className={`w-full px-4 py-2 text-left hover:bg-white/10 cursor-pointer ${
-                        sortBy === val ? 'text-teal-400 font-semibold' : 'text-slate-200'
+                        sortBy === val ? 'text-fuchsia-400 font-semibold' : 'text-slate-200'
                       }`}
                     >
                       {label}
@@ -553,7 +553,7 @@ export function SeriesScreen() {
                     key={series.id}
                     type="button"
                     onClick={() => void handleOpenSeries(series)}
-                    className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#1F8CEB] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
+                    className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#D946EF] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
                   >
                     <MediaPoster
                       src={series.poster}
@@ -563,7 +563,7 @@ export function SeriesScreen() {
                     />
 
                     {badgeScore && (
-                      <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-[#1F8CEB] text-white font-mono tabular-nums text-xs font-bold shadow-md">
+                      <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#7C3AED] to-[#D926B8] text-white font-mono tabular-nums text-xs font-bold shadow-md">
                         {badgeScore}
                       </span>
                     )}
