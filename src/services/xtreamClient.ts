@@ -59,7 +59,7 @@ async function nativeHttpGetRaw(url: string): Promise<{status: number; data: unk
         },
         responseType: 'text',
         connectTimeout: 20000,
-        readTimeout: 30000,
+        readTimeout: 60000,
       });
       return {status: resp.status, data: resp.data};
     } catch {

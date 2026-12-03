@@ -41,6 +41,7 @@ export function MediaPoster({
       onError={() => setFailed(true)}
       className={className}
       loading="lazy"
+      decoding="async"
     />
   );
 }

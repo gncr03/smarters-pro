@@ -9,7 +9,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useSmarters} from '../context/SmartersContext';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {fetchXtreamSeriesDetail} from '../services/xtreamClient';
@@ -39,7 +39,11 @@ export function SeriesScreen() {
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(() =>
+    catalog.seriesCategories.length > 0 ? catalog.seriesCategories[0].categoryId : 'ALL'
+  );
+  const [visibleCount, setVisibleCount] = useState<number>(60);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [activeSeries, setActiveSeries] = useState<SeriesItem | null>(null);
   const [activeSeason, setActiveSeason] = useState<string>('1');
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -107,6 +111,31 @@ export function SeriesScreen() {
     }
     return base;
   }, [catalog.seriesItems, selectedCategoryId, favorites.series, searchQuery, sortBy]);
+
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [selectedCategoryId, searchQuery, sortBy]);
+
+  const renderedSeries = useMemo(
+    () => visibleSeries.slice(0, visibleCount),
+    [visibleSeries, visibleCount]
+  );
+  const hasMoreSeries = visibleCount < visibleSeries.length;
+
+  useEffect(() => {
+    if (!hasMoreSeries || !loadMoreRef.current) return;
+    const node = loadMoreRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(prev + 60, visibleSeries.length));
+        }
+      },
+      {rootMargin: '400px'}
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreSeries, visibleSeries.length]);
 
   const handleOpenSeries = async (series: SeriesItem) => {
     setActiveSeries(series);
@@ -540,43 +569,59 @@ export function SeriesScreen() {
               <span>{t('emptyCategory')}</span>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5">
-              {visibleSeries.map((series) => {
-                const badgeScore = formatShortRating(series.rating);
-                const titleWithYear =
-                  series.year && !series.name.includes(series.year)
-                    ? `${series.name} - ${series.year}`
-                    : series.name;
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5">
+                {renderedSeries.map((series) => {
+                  const badgeScore = formatShortRating(series.rating);
+                  const titleWithYear =
+                    series.year && !series.name.includes(series.year)
+                      ? `${series.name} - ${series.year}`
+                      : series.name;
 
-                return (
-                  <button
-                    key={series.id}
-                    type="button"
-                    onClick={() => void handleOpenSeries(series)}
-                    className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#D946EF] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
-                  >
-                    <MediaPoster
-                      src={series.poster}
-                      alt={series.name}
-                      variant="poster"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
+                  return (
+                    <button
+                      key={series.id}
+                      type="button"
+                      onClick={() => void handleOpenSeries(series)}
+                      className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#D946EF] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
+                    >
+                      <MediaPoster
+                        src={series.poster}
+                        alt={series.name}
+                        variant="poster"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
 
-                    {badgeScore && (
-                      <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#7C3AED] to-[#D926B8] text-white font-mono tabular-nums text-xs font-bold shadow-md">
-                        {badgeScore}
-                      </span>
-                    )}
+                      {badgeScore && (
+                        <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#7C3AED] to-[#D926B8] text-white font-mono tabular-nums text-xs font-bold shadow-md">
+                          {badgeScore}
+                        </span>
+                      )}
 
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-2.5 pt-10 pb-2.5 text-center">
-                      <div className="text-xs sm:text-[13px] font-medium text-white leading-snug line-clamp-2 drop-shadow">
-                        {titleWithYear}
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-2.5 pt-10 pb-2.5 text-center">
+                        <div className="text-xs sm:text-[13px] font-medium text-white leading-snug line-clamp-2 drop-shadow">
+                          {titleWithYear}
+                        </div>
                       </div>
-                    </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {hasMoreSeries && (
+                <div ref={loadMoreRef} className="flex justify-center pt-6 pb-4">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleCount((prev) => Math.min(prev + 60, visibleSeries.length))
+                    }
+                    className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-sm font-semibold shadow-lg cursor-pointer"
+                  >
+                    Daha Fazla Dizi Göster ({renderedSeries.length} / {visibleSeries.length})
                   </button>
-                );
-              })}
-            </div>
+                </div>
+              )}
+            </>
           )}
         </main>
       </div>

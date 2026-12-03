@@ -10,7 +10,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useSmarters} from '../context/SmartersContext';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {fetchXtreamVodDetail} from '../services/xtreamClient';
@@ -44,7 +44,11 @@ export function MoviesScreen() {
   const [sortBy, setSortBy] = useState<SortOption>('default');
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(() =>
+    catalog.vodCategories.length > 0 ? catalog.vodCategories[0].categoryId : 'ALL'
+  );
+  const [visibleCount, setVisibleCount] = useState<number>(60);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [selectedMovie, setSelectedMovie] = useState<VodItem | null>(null);
   const [pinPromptCategory, setPinPromptCategory] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState('');
@@ -133,6 +137,31 @@ export function MoviesScreen() {
 
     return base;
   }, [catalog.vodItems, selectedCategoryId, favorites.vod, history, searchQuery, sortBy]);
+
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [selectedCategoryId, searchQuery, sortBy]);
+
+  const renderedMovies = useMemo(
+    () => visibleMovies.slice(0, visibleCount),
+    [visibleMovies, visibleCount]
+  );
+  const hasMoreMovies = visibleCount < visibleMovies.length;
+
+  useEffect(() => {
+    if (!hasMoreMovies || !loadMoreRef.current) return;
+    const node = loadMoreRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(prev + 60, visibleMovies.length));
+        }
+      },
+      {rootMargin: '400px'}
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreMovies, visibleMovies.length]);
 
   const handleOpenMovie = async (movie: VodItem) => {
     setSelectedMovie(movie);
@@ -423,52 +452,68 @@ export function MoviesScreen() {
               <p className="text-sm">{t('emptyCategory')}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5">
-              {visibleMovies.map((movie) => {
-                const badgeScore = formatShortRating(movie.rating);
-                const titleWithYear =
-                  movie.year && !movie.name.includes(movie.year)
-                    ? `${movie.name} - ${movie.year}`
-                    : movie.name;
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5">
+                {renderedMovies.map((movie) => {
+                  const badgeScore = formatShortRating(movie.rating);
+                  const titleWithYear =
+                    movie.year && !movie.name.includes(movie.year)
+                      ? `${movie.name} - ${movie.year}`
+                      : movie.name;
 
-                return (
-                  <button
-                    key={movie.id}
-                    type="button"
-                    onClick={() => void handleOpenMovie(movie)}
-                    className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#A855F7] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
-                  >
-                    <MediaPoster
-                      src={movie.poster}
-                      alt={movie.name}
-                      variant="poster"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
+                  return (
+                    <button
+                      key={movie.id}
+                      type="button"
+                      onClick={() => void handleOpenMovie(movie)}
+                      className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#A855F7] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
+                    >
+                      <MediaPoster
+                        src={movie.poster}
+                        alt={movie.name}
+                        variant="poster"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
 
-                    {/* Logo-Matched Top-Left Rating Square Badge */}
-                    {badgeScore && (
-                      <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#2563EB] to-[#9333EA] text-white font-mono tabular-nums text-xs font-bold shadow-md">
-                        {badgeScore}
-                      </span>
-                    )}
+                      {/* Logo-Matched Top-Left Rating Square Badge */}
+                      {badgeScore && (
+                        <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#2563EB] to-[#9333EA] text-white font-mono tabular-nums text-xs font-bold shadow-md">
+                          {badgeScore}
+                        </span>
+                      )}
 
-                    {/* Hover Play Button */}
-                    <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center shadow-xl">
-                        <Play className="w-5 h-5 fill-current ml-0.5" />
-                      </span>
-                    </div>
-
-                    {/* Bottom Scrim Overlay Title */}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-2.5 pt-10 pb-2.5 text-center">
-                      <div className="text-xs sm:text-[13px] font-medium text-white leading-snug line-clamp-2 drop-shadow">
-                        {titleWithYear}
+                      {/* Hover Play Button */}
+                      <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center shadow-xl">
+                          <Play className="w-5 h-5 fill-current ml-0.5" />
+                        </span>
                       </div>
-                    </div>
+
+                      {/* Bottom Scrim Overlay Title */}
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/80 to-transparent px-2.5 pt-10 pb-2.5 text-center">
+                        <div className="text-xs sm:text-[13px] font-medium text-white leading-snug line-clamp-2 drop-shadow">
+                          {titleWithYear}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {hasMoreMovies && (
+                <div ref={loadMoreRef} className="flex justify-center pt-6 pb-4">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleCount((prev) => Math.min(prev + 60, visibleMovies.length))
+                    }
+                    className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-sm font-semibold shadow-lg cursor-pointer"
+                  >
+                    Daha Fazla Film Göster ({renderedMovies.length} / {visibleMovies.length})
                   </button>
-                );
-              })}
-            </div>
+                </div>
+              )}
+            </>
           )}
         </main>
       </div>

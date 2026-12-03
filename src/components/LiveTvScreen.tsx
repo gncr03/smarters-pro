@@ -153,6 +153,8 @@ export function LiveTvScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(() =>
     catalog.liveCategories.length > 0 ? catalog.liveCategories[0].categoryId : 'ALL'
   );
+  const [visibleChannelCount, setVisibleChannelCount] = useState<number>(80);
+  const loadMoreChannelsRef = useRef<HTMLDivElement | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<LiveChannel | null>(() =>
     settings.autoPlayLive && catalog.liveChannels.length > 0
       ? catalog.liveChannels[0]
@@ -251,6 +253,31 @@ export function LiveTvScreen() {
     channelSearch,
     sortBy,
   ]);
+
+  useEffect(() => {
+    setVisibleChannelCount(80);
+  }, [selectedCategoryId, channelSearch, sortBy, viewMode]);
+
+  const renderedChannels = useMemo(
+    () => visibleChannels.slice(0, visibleChannelCount),
+    [visibleChannels, visibleChannelCount]
+  );
+  const hasMoreChannels = visibleChannelCount < visibleChannels.length;
+
+  useEffect(() => {
+    if (!hasMoreChannels || !loadMoreChannelsRef.current) return;
+    const node = loadMoreChannelsRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleChannelCount((prev) => Math.min(prev + 80, visibleChannels.length));
+        }
+      },
+      {rootMargin: '400px'}
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreChannels, visibleChannels.length, viewMode]);
 
   const loadEpgRef = useRef(loadShortEpgForChannel);
   loadEpgRef.current = loadShortEpgForChannel;
@@ -676,24 +703,39 @@ export function LiveTvScreen() {
                 <p className="text-sm">{t('emptyCategory')}</p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
-                {visibleChannels.map((ch) => (
-                  <ChannelWhiteTile
-                    key={ch.id}
-                    channel={ch}
-                    isFav={isFavorite('live', ch.id)}
-                    onToggleFav={() => toggleFavorite('live', ch.id)}
-                    onPlay={() => handlePlayChannel(ch)}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
+                  {renderedChannels.map((ch) => (
+                    <ChannelWhiteTile
+                      key={ch.id}
+                      channel={ch}
+                      isFav={isFavorite('live', ch.id)}
+                      onToggleFav={() => toggleFavorite('live', ch.id)}
+                      onPlay={() => handlePlayChannel(ch)}
+                    />
+                  ))}
+                </div>
+                {hasMoreChannels && (
+                  <div ref={loadMoreChannelsRef} className="flex justify-center pt-6 pb-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleChannelCount((prev) => Math.min(prev + 80, visibleChannels.length))
+                      }
+                      className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-sm font-semibold shadow-lg cursor-pointer"
+                    >
+                      Daha Fazla Kanal Göster ({renderedChannels.length} / {visibleChannels.length})
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </main>
         ) : (
           <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-black">
             {/* Symmetrical Channel List Column (matches Categories width) */}
             <div className="w-full md:w-72 lg:w-80 xl:w-[340px] shrink-0 border-b md:border-b-0 md:border-r border-white/10 overflow-y-auto p-2.5 space-y-1 max-h-56 md:max-h-full bg-black">
-              {visibleChannels.map((ch) => {
+              {renderedChannels.map((ch) => {
                 const active = activeChannel?.id === ch.id;
                 return (
                   <button
@@ -724,6 +766,19 @@ export function LiveTvScreen() {
                   </button>
                 );
               })}
+              {hasMoreChannels && (
+                <div ref={loadMoreChannelsRef} className="pt-2 pb-3 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleChannelCount((prev) => Math.min(prev + 80, visibleChannels.length))
+                    }
+                    className="tv-focus w-full px-4 py-2 rounded-full bg-[#161616] hover:bg-white/10 border border-white/15 text-xs font-semibold text-slate-200 cursor-pointer"
+                  >
+                    Daha Fazla ({renderedChannels.length} / {visibleChannels.length})
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Cleanly Framed Inline Live Video Preview & Now/Next EPG */}

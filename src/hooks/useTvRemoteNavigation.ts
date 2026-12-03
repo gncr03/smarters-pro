@@ -93,7 +93,7 @@ export function triggerTvBack(): boolean {
   return false;
 }
 
-function getFocusableElements(): HTMLElement[] {
+function getFocusableEntries(): Array<{el: HTMLElement; rect: DOMRect}> {
   const selector = [
     'button:not([disabled])',
     '[role="button"]:not([aria-disabled="true"])',
@@ -103,12 +103,16 @@ function getFocusableElements(): HTMLElement[] {
     '[tabindex]:not([tabindex="-1"])',
   ].join(', ');
 
-  return Array.from(document.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+  const nodes = document.querySelectorAll<HTMLElement>(selector);
+  const entries: Array<{el: HTMLElement; rect: DOMRect}> = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    if (el.offsetWidth === 0 && el.offsetHeight === 0) continue;
     const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return false;
-    const style = window.getComputedStyle(el);
-    return style.visibility !== 'hidden' && style.display !== 'none';
-  });
+    if (rect.width === 0 || rect.height === 0) continue;
+    entries.push({el, rect});
+  }
+  return entries;
 }
 
 function isBackKeyEvent(e: KeyboardEvent): boolean {
@@ -212,30 +216,32 @@ export function useTvRemoteNavigation({onBack, disabled = false}: UseTvRemoteOpt
         return;
       }
 
-      const elements = getFocusableElements();
-      if (elements.length === 0) return;
+      const entries = getFocusableEntries();
+      if (entries.length === 0) return;
 
-      if (!active || !elements.includes(active)) {
+      const activeEntry = active ? entries.find((item) => item.el === active) : undefined;
+      if (!activeEntry) {
         e.preventDefault();
         // Prefer focusing a non-input control first so TV focus starts on content/menu
         const firstPreferred =
-          elements.find((el) => el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') ||
-          elements[0];
-        firstPreferred.focus();
-        firstPreferred.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+          entries.find((item) => item.el.tagName !== 'INPUT' && item.el.tagName !== 'TEXTAREA') ||
+          entries[0];
+        firstPreferred.el.focus();
+        firstPreferred.el.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
         return;
       }
 
-      const currentRect = active.getBoundingClientRect();
+      const currentRect = activeEntry.rect;
       const cx = currentRect.left + currentRect.width / 2;
       const cy = currentRect.top + currentRect.height / 2;
 
       let bestEl: HTMLElement | null = null;
       let bestScore = Infinity;
 
-      for (const candidate of elements) {
-        if (candidate === active) continue;
-        const r = candidate.getBoundingClientRect();
+      for (let i = 0; i < entries.length; i++) {
+        const candidate = entries[i];
+        if (candidate.el === active) continue;
+        const r = candidate.rect;
         const tx = r.left + r.width / 2;
         const ty = r.top + r.height / 2;
         const dx = tx - cx;
@@ -266,7 +272,7 @@ export function useTvRemoteNavigation({onBack, disabled = false}: UseTvRemoteOpt
         const score = primaryDist + secondaryDist * 2.4;
         if (score < bestScore) {
           bestScore = score;
-          bestEl = candidate;
+          bestEl = candidate.el;
         }
       }
 
