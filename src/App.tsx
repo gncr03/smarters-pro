@@ -14,6 +14,7 @@ import {LoginScreen} from './components/LoginScreen';
 import {MacPanelScreen} from './components/MacPanelScreen';
 import {MoviesScreen} from './components/MoviesScreen';
 import {MultiScreenView} from './components/MultiScreenView';
+import {OtaUpdateModal} from './components/OtaUpdateModal';
 import {SeriesScreen} from './components/SeriesScreen';
 import {SplashIntro} from './components/SplashIntro';
 import {TopBar} from './components/TopBar';
@@ -138,6 +139,11 @@ function SmartersShell() {
           Çıkmak için Geri tuşuna tekrar basın
         </div>
       )}
+
+      <OtaUpdateModal
+        enabled={screen !== 'mac_panel'}
+        readyToDisplay={!showSplash}
+      />
     </div>
   );
 }

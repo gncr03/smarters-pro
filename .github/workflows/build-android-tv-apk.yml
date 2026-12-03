@@ -31,19 +31,36 @@ jobs:
       - name: Install Dependencies & Build Web Bundle
         run: |
           npm install --legacy-peer-deps
-          npm run build
+          APP_VERSION_CODE=$(node --input-type=commonjs -e "const fs=require('fs'); const v=JSON.parse(fs.readFileSync('./version.json','utf8')); console.log(Number(v.versionCode)||1);")
+          APP_VERSION_NAME=$(node --input-type=commonjs -e "const fs=require('fs'); const v=JSON.parse(fs.readFileSync('./version.json','utf8')); console.log(v.versionName||'1.0.0');")
+          echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> "$GITHUB_ENV"
+          VITE_APP_VERSION_CODE="$APP_VERSION_CODE" VITE_APP_VERSION_NAME="$APP_VERSION_NAME" npm run build
 
       - name: Install Capacitor Android & Generate Android Project
         run: |
           npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
 
-      - name: Apply Android TV Landscape Manifest, MainActivity, Logo & Splash
+      - name: Apply Android TV Landscape Manifest, MainActivity, OTA FileProvider, Logo & Splash
         run: |
           mkdir -p android/app/src/main/res/drawable
+          mkdir -p android/app/src/main/res/xml
           mkdir -p android/app/src/main/java/com/smarterspro/androidtv
           cp android-tv/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp android-tv/file_paths.xml android/app/src/main/res/xml/file_paths.xml
           cp android-tv/MainActivity.java android/app/src/main/java/com/smarterspro/androidtv/MainActivity.java
+          # Sync Gradle versionCode and versionName from version.json so OTA version comparison matches installed APK
+          node --input-type=commonjs -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            const code = process.env.APP_VERSION_CODE || "1";
+            const name = (process.env.APP_VERSION_NAME || "1.0.0").replace(/"/g, "");
+            g = g.replace(/versionCode\s+\d+/, "versionCode " + code);
+            g = g.replace(/versionName\s+"[^"]*"/, "versionName \"" + name + "\"");
+            fs.writeFileSync(p, g);
+          '
           rm -f android/app/src/main/res/drawable/tv_banner.xml
           cp android-tv/tv_banner.png android/app/src/main/res/drawable/tv_banner.png
           # Replace Capacitor default launcher icons & adaptive XMLs with custom 3D app logo

@@ -1,19 +1,40 @@
 package com.smarterspro.androidtv;
 
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private long lastBackDispatchMs = 0L;
+    private final ExecutorService otaExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean otaDownloading = new AtomicBoolean(false);
+    private volatile File pendingInstallApk = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -47,6 +68,7 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = webView.getSettings();
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            webView.addJavascriptInterface(new OtaUpdateBridge(), "SmartersOta");
         }
 
         // Route Android TV Remote KEYCODE_BACK to the web app's LIFO back stack first
@@ -56,6 +78,25 @@ public class MainActivity extends BridgeActivity {
                 dispatchBackToWeb();
             }
         });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        // If user just returned from granting "Install unknown apps" permission, resume APK installation
+        File apk = pendingInstallApk;
+        if (apk != null && apk.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                pendingInstallApk = null;
+                launchApkInstaller(apk);
+            }
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        otaExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
@@ -90,5 +131,209 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
+    }
+
+    private void emitOtaEvent(String status, int progress, long downloadedBytes, long totalBytes, String message) {
+        runOnUiThread(() -> {
+            if (this.bridge == null || this.bridge.getWebView() == null) {
+                return;
+            }
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("status", status);
+                payload.put("progress", progress);
+                payload.put("downloadedBytes", downloadedBytes);
+                payload.put("totalBytes", totalBytes);
+                payload.put("message", message != null ? message : "");
+                String js = "window.__SMARTERS_OTA_PROGRESS__ && window.__SMARTERS_OTA_PROGRESS__("
+                    + payload.toString()
+                    + ");";
+                this.bridge.getWebView().evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+                // Ignore JSON formatting issues
+            }
+        });
+    }
+
+    private HttpURLConnection openConnectionFollowingRedirects(String urlString) throws Exception {
+        String currentUrl = urlString;
+        for (int redirectCount = 0; redirectCount < 8; redirectCount++) {
+            URL url = new URL(currentUrl);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("User-Agent", "SmartersPro-AndroidTV-OTA");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM
+                || code == HttpURLConnection.HTTP_MOVED_TEMP
+                || code == HttpURLConnection.HTTP_SEE_OTHER
+                || code == 307
+                || code == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null || location.isEmpty()) {
+                    throw new Exception("Yönlendirme adresi boş.");
+                }
+                currentUrl = new URL(url, location).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new Exception("Çok fazla yönlendirme oluştu.");
+    }
+
+    private void launchApkInstaller(File apkFile) {
+        runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && !getPackageManager().canRequestPackageInstalls()) {
+                    pendingInstallApk = apkFile;
+                    emitOtaEvent(
+                        "permission_required",
+                        100,
+                        apkFile.length(),
+                        apkFile.length(),
+                        "Kurulum için açılan ekrandan bilinmeyen kaynaklara izin verin."
+                    );
+                    Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(permIntent);
+                    return;
+                }
+
+                Uri apkUri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    apkFile
+                );
+
+                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                emitOtaEvent("installing", 100, apkFile.length(), apkFile.length(), "Kurulum ekranı açılıyor...");
+                startActivity(installIntent);
+            } catch (Exception e) {
+                emitOtaEvent("error", 0, 0, 0, "Kurulum başlatılamadı: " + e.getMessage());
+            }
+        });
+    }
+
+    private class OtaUpdateBridge {
+        @JavascriptInterface
+        public long getAppVersionCode() {
+            try {
+                PackageManager pm = getPackageManager();
+                PackageInfo info = pm.getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return info.getLongVersionCode();
+                }
+                @SuppressWarnings("deprecation")
+                long legacyCode = info.versionCode;
+                return legacyCode;
+            } catch (Exception e) {
+                return 1L;
+            }
+        }
+
+        @JavascriptInterface
+        public String getAppVersionName() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName != null ? info.versionName : "1.0.0";
+            } catch (Exception e) {
+                return "1.0.0";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean canInstallPackages() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallApk(String apkUrl) {
+            if (apkUrl == null || (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://"))) {
+                emitOtaEvent("error", 0, 0, 0, "Geçersiz APK indirme adresi.");
+                return;
+            }
+            if (!otaDownloading.compareAndSet(false, true)) {
+                return;
+            }
+
+            otaExecutor.execute(() -> {
+                HttpURLConnection conn = null;
+                File tempFile = new File(getCacheDir(), "smarters-pro-update.apk.part");
+                File targetFile = new File(getCacheDir(), "smarters-pro-update.apk");
+                try {
+                    emitOtaEvent("downloading", 0, 0, 0, "Güncelleme indiriliyor...");
+                    conn = openConnectionFollowingRedirects(apkUrl);
+                    int statusCode = conn.getResponseCode();
+                    if (statusCode < 200 || statusCode >= 300) {
+                        throw new Exception("Sunucu hatası (HTTP " + statusCode + ")");
+                    }
+
+                    long totalBytes = conn.getContentLengthLong();
+                    if (tempFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        tempFile.delete();
+                    }
+
+                    long downloaded = 0L;
+                    int lastPercent = -1;
+                    long lastEmitTime = 0L;
+
+                    try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                         FileOutputStream out = new FileOutputStream(tempFile)) {
+                        byte[] buffer = new byte[16384];
+                        int bytesRead;
+                        while ((bytesRead = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, bytesRead);
+                            downloaded += bytesRead;
+                            int percent = totalBytes > 0
+                                ? (int) Math.min(100L, (downloaded * 100L) / totalBytes)
+                                : 0;
+                            long now = SystemClock.uptimeMillis();
+                            if (percent != lastPercent || now - lastEmitTime >= 250L) {
+                                lastPercent = percent;
+                                lastEmitTime = now;
+                                emitOtaEvent("downloading", percent, downloaded, totalBytes, "Güncelleme indiriliyor...");
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    if (targetFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        targetFile.delete();
+                    }
+                    if (!tempFile.renameTo(targetFile)) {
+                        throw new Exception("APK dosyası kaydedilemedi.");
+                    }
+
+                    emitOtaEvent("downloaded", 100, downloaded, totalBytes > 0 ? totalBytes : downloaded, "İndirme tamamlandı.");
+                    launchApkInstaller(targetFile);
+                } catch (Exception e) {
+                    if (tempFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        tempFile.delete();
+                    }
+                    emitOtaEvent("error", 0, 0, 0, "İndirme başarısız: " + e.getMessage());
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                    otaDownloading.set(false);
+                }
+            });
+        }
     }
 }
