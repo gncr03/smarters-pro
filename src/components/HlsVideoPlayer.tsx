@@ -33,6 +33,8 @@ const ASPECT_LABELS: Record<AspectMode, string> = {
 
 // Remember IPTV origins that require server proxy so subsequent channel zaps skip failed CORS attempts
 const proxyOriginCache = new Set<string>();
+// Remember IPTV origins whose raw .ts streams timed out/failed so subsequent channel zaps open directly in fast HLS
+const hlsPreferredOriginCache = new Set<string>();
 
 function getOriginSafe(url: string): string | null {
   try {
@@ -220,6 +222,8 @@ export function HlsVideoPlayer({
     const isHlsUrl = cleanLower.endsWith('.m3u8') || cleanLower.includes('.m3u8');
     const isRawTsUrl = cleanLower.endsWith('.ts') || cleanLower.endsWith('.m2ts');
     const canTryAltHls = isLive && isRawTsUrl && /\.ts(\?.*)?$/i.test(streamUrl);
+    const preferFastHlsForOrigin =
+      canTryAltHls && origin !== null && hlsPreferredOriginCache.has(origin);
 
     let effectiveUrl = '';
     let engine: 'hls' | 'mpegts' | 'native' = 'native';
@@ -229,12 +233,12 @@ export function HlsVideoPlayer({
       const ckParam = channelKey ? `&ck=${encodeURIComponent(channelKey)}` : '';
       effectiveUrl = `/api/transcode?mode=${stage}&url=${encodeURIComponent(streamUrl)}${startParam}${ckParam}`;
       engine = 'native';
-    } else if (stage === 'alt_hls' && canTryAltHls) {
+    } else if ((stage === 'alt_hls' || preferFastHlsForOrigin) && canTryAltHls) {
       const hlsAltUrl = streamUrl.replace(/\.ts(\?.*)?$/i, '.m3u8$1');
       effectiveUrl = resolvePlayableUrl(hlsAltUrl, shouldStartWithProxy, channelKey);
       engine = Hls.isSupported() ? 'hls' : 'native';
     } else if (isRawTsUrl && isLive && mpegts.isSupported()) {
-      // Sub-second raw MPEG-TS live streaming directly in browser MSE (zero HLS segment delay)
+      // Zero-stash raw MPEG-TS live streaming directly in MSE for instant channel zaps
       effectiveUrl = resolvePlayableUrl(streamUrl, shouldStartWithProxy, channelKey);
       engine = 'mpegts';
     } else if (!nativeApp && isRawTsUrl && isLive) {
@@ -434,6 +438,44 @@ export function HlsVideoPlayer({
       }
     }, 1200);
 
+    // Fast startup booster: immediately jump past IPTV PTS-0 offsets and fail over stuck .ts streams in 4.5s
+    const startTsMs = Date.now();
+    const startupPollTimer = window.setInterval(() => {
+      if (cancelled || hasStartedRef.current) {
+        window.clearInterval(startupPollTimer);
+        return;
+      }
+
+      const buffered = video.buffered;
+      if (buffered.length > 0) {
+        const bStart = buffered.start(0);
+        const bEnd = buffered.end(0);
+        if (bEnd > bStart + 0.05) {
+          if (video.currentTime < bStart - 0.02 || video.currentTime === 0) {
+            try {
+              video.currentTime = bStart + 0.04;
+            } catch {
+              // Ignore seek before metadata ready
+            }
+          }
+          tryPlay();
+        }
+      }
+
+      // If raw .ts hasn't produced a frame within 4.5s, switch immediately to fast HLS (.m3u8)
+      if (
+        isLive &&
+        engine === 'mpegts' &&
+        canTryAltHls &&
+        Date.now() - startTsMs >= 4500
+      ) {
+        window.clearInterval(startupPollTimer);
+        if (origin) hlsPreferredOriginCache.add(origin);
+        teardownPlayers();
+        setStageForCurrent('alt_hls');
+      }
+    }, 180);
+
     if (engine === 'mpegts') {
       const player = mpegts.createPlayer(
         {
@@ -443,14 +485,13 @@ export function HlsVideoPlayer({
         },
         {
           enableWorker: false,
-          // Balanced 160KB stash buffer: fast sub-second channel zap while still absorbing jitter
-          enableStashBuffer: true,
-          stashInitialSize: 160,
+          // Zero-stash immediate feed: eliminates 1.5-2.5s channel-open delay on live TS
+          enableStashBuffer: false,
           liveBufferLatencyChasing: false,
           lazyLoad: false,
           autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: 18,
-          autoCleanupMinBackwardDuration: 8,
+          autoCleanupMaxBackwardDuration: 15,
+          autoCleanupMinBackwardDuration: 6,
           fixAudioTimestampGap: true,
           accurateSeek: false,
           reuseRedirectedURL: true,
@@ -463,6 +504,7 @@ export function HlsVideoPlayer({
 
       const onFirstFrame = () => {
         if (cancelled) return;
+        window.clearInterval(startupPollTimer);
         clearWaitingTimer();
         hasStartedRef.current = true;
         isBufferingRef.current = false;
@@ -475,6 +517,7 @@ export function HlsVideoPlayer({
 
       player.on(mpegts.Events.ERROR, () => {
         if (cancelled) return;
+        window.clearInterval(startupPollTimer);
         // If stream already started and dropped mid-playback, retry once or upgrade to buffered HLS on repeated drops
         if (hasStartedRef.current) {
           const now = Date.now();
@@ -495,6 +538,8 @@ export function HlsVideoPlayer({
             setReloadNonce((n) => n + 1);
             return;
           }
+        } else if (canTryAltHls && origin) {
+          hlsPreferredOriginCache.add(origin);
         }
         teardownPlayers();
         advanceFallbackStage();
@@ -502,6 +547,7 @@ export function HlsVideoPlayer({
 
       return () => {
         cancelled = true;
+        window.clearInterval(startupPollTimer);
         window.clearInterval(watchdogTimer);
         clearWaitingTimer();
         video.removeEventListener('loadeddata', onFirstFrame);
@@ -515,31 +561,33 @@ export function HlsVideoPlayer({
     if (engine === 'hls') {
       const hls = new Hls({
         enableWorker: true,
-        // Fast channel zap startup with stable live/VOD cushion & resilient retries
+        // Fast single-segment live start with resilient buffer cushion after first frame
         progressive: true,
         lowLatencyMode: false,
         startLevel: -1,
+        testBandwidth: false,
+        abrEwmaDefaultEstimate: 5000000,
         startFragPrefetch: true,
         initialLiveManifestSize: 1,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 8,
-        maxBufferLength: isLive ? 20 : 40,
-        maxMaxBufferLength: isLive ? 35 : 80,
-        backBufferLength: isLive ? 12 : 25,
+        liveSyncDurationCount: 1,
+        liveMaxLatencyDurationCount: 6,
+        maxBufferLength: isLive ? 14 : 30,
+        maxMaxBufferLength: isLive ? 28 : 60,
+        backBufferLength: isLive ? 10 : 20,
         maxBufferHole: 1.0,
-        maxStarvationDelay: 2.5,
+        maxStarvationDelay: 2.0,
         highBufferWatchdogPeriod: 2,
         nudgeOffset: 0.2,
         nudgeMaxRetry: 8,
-        manifestLoadingTimeOut: 10000,
-        manifestLoadingMaxRetry: 5,
-        manifestLoadingRetryDelay: 400,
-        levelLoadingTimeOut: 10000,
-        levelLoadingMaxRetry: 5,
-        levelLoadingRetryDelay: 400,
-        fragLoadingTimeOut: 18000,
-        fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 400,
+        manifestLoadingTimeOut: 8000,
+        manifestLoadingMaxRetry: 4,
+        manifestLoadingRetryDelay: 250,
+        levelLoadingTimeOut: 8000,
+        levelLoadingMaxRetry: 4,
+        levelLoadingRetryDelay: 250,
+        fragLoadingTimeOut: 14000,
+        fragLoadingMaxRetry: 5,
+        fragLoadingRetryDelay: 250,
       });
 
       hlsRef.current = hls;
@@ -559,6 +607,9 @@ export function HlsVideoPlayer({
           isBufferingRef.current = false;
           setIsBuffering(false);
           setStatusNotice(null);
+          if (!hasStartedRef.current) {
+            tryPlay();
+          }
         }
       });
 
@@ -569,7 +620,7 @@ export function HlsVideoPlayer({
           const maxNetRetries = hasStartedRef.current ? 4 : 2;
           if (networkRecoveryAttempts < maxNetRetries) {
             networkRecoveryAttempts++;
-            const delay = Math.min(2500, 500 * networkRecoveryAttempts);
+            const delay = Math.min(1800, 350 * networkRecoveryAttempts);
             window.setTimeout(() => {
               if (!cancelled && hlsRef.current === hls) {
                 hls.startLoad();
@@ -602,10 +653,12 @@ export function HlsVideoPlayer({
 
       return () => {
         cancelled = true;
+        window.clearInterval(startupPollTimer);
         window.clearInterval(watchdogTimer);
         teardownPlayers();
         video.pause();
         video.removeAttribute('src');
+        video.load();
       };
     }
 
@@ -639,6 +692,7 @@ export function HlsVideoPlayer({
 
     return () => {
       cancelled = true;
+      window.clearInterval(startupPollTimer);
       window.clearInterval(watchdogTimer);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onError);

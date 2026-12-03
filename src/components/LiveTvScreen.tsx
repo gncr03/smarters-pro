@@ -59,25 +59,26 @@ function ChannelWhiteTile({
           onPlay();
         }
       }}
-      className="tv-focus group relative aspect-square rounded-[22px] bg-white overflow-hidden shadow-lg border border-white/10 hover:ring-2 hover:ring-[#A855F7] transition-transform duration-150 hover:scale-[1.02] cursor-pointer select-none"
+      className="tv-focus group relative aspect-square rounded-2xl bg-white overflow-hidden shadow-md border border-white/10 hover:ring-2 hover:ring-[#A855F7] transition-colors duration-150 cursor-pointer select-none"
     >
       {/* Centered Channel Logo or Clean Emblem on Crisp White Tile */}
-      <div className="w-full h-full flex items-center justify-center p-4 pb-10">
+      <div className="w-full h-full flex items-center justify-center p-3 pb-8">
         {channel.logo && !imgFailed ? (
           <img
             src={channel.logo}
             alt={channel.name}
             referrerPolicy="no-referrer"
             loading="lazy"
+            decoding="async"
             onError={() => setImgFailed(true)}
-            className="max-w-full max-h-full object-contain"
+            className="max-w-[82%] max-h-[82%] object-contain"
           />
         ) : (
-          <div className="flex flex-col items-center justify-center gap-1.5 text-slate-900">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#D926B8] flex items-center justify-center shadow-sm">
-              <Tv className="w-6 h-6 text-white" />
+          <div className="flex flex-col items-center justify-center gap-1 text-slate-900">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#D926B8] flex items-center justify-center shadow-sm">
+              <Tv className="w-4.5 h-4.5 text-white" />
             </div>
-            <span className="font-display text-sm font-extrabold tracking-tight text-slate-800 text-center px-1">
+            <span className="font-display text-xs font-extrabold tracking-tight text-slate-800 text-center px-1">
               {initials || `CH ${channel.num}`}
             </span>
           </div>
@@ -92,25 +93,25 @@ function ChannelWhiteTile({
           onToggleFav();
         }}
         aria-label="Favori"
-        className={`absolute top-2.5 right-2.5 p-1.5 rounded-full transition-opacity cursor-pointer ${
+        className={`absolute top-2 right-2 p-1 rounded-full transition-opacity cursor-pointer ${
           isFav
             ? 'bg-rose-500 text-white opacity-100 shadow'
             : 'bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 hover:bg-slate-900'
         }`}
       >
-        <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+        <Heart className={`w-3 h-3 ${isFav ? 'fill-current' : ''}`} />
       </button>
 
       {/* Hover Play Indicator */}
       <div className="pointer-events-none absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-        <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center shadow-xl">
-          <Play className="w-5 h-5 fill-current ml-0.5" />
+        <span className="w-9 h-9 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center shadow-xl">
+          <Play className="w-4 h-4 fill-current ml-0.5" />
         </span>
       </div>
 
-      {/* Bottom Dark Scrim Channel Label (Exact Smarters Pro Style) */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-2.5 pt-5 pb-2.5 text-center">
-        <div className="text-xs sm:text-[13px] font-semibold text-white leading-tight line-clamp-2 drop-shadow">
+      {/* Bottom Dark Scrim Channel Label */}
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-2 pt-4 pb-2 text-center">
+        <div className="text-[11px] sm:text-xs font-semibold text-white leading-tight line-clamp-2 drop-shadow">
           {channel.name}
         </div>
       </div>
@@ -215,7 +216,7 @@ export function LiveTvScreen() {
     }
     const timer = setTimeout(() => {
       setStreamChannel(activeChannel);
-    }, 90);
+    }, 50);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChannel?.id, activeChannel?.streamUrl]);
@@ -434,16 +435,16 @@ export function LiveTvScreen() {
     <div className="h-screen flex bg-black text-white overflow-hidden">
       {/* LEFT AUTHENTIC SMARTERS PRO CATEGORY SIDEBAR */}
       {sidebarOpen && (
-        <aside className="w-72 lg:w-80 xl:w-[340px] shrink-0 bg-black border-r border-white/10 flex flex-col h-full">
+        <aside className="w-56 lg:w-64 xl:w-72 shrink-0 bg-black border-r border-white/10 flex flex-col h-full">
           {/* Sidebar Top Bar: Back + Logo + Close */}
-          <div className="h-16 px-4 flex items-center justify-between gap-2 shrink-0 border-b border-white/10">
+          <div className="h-13 px-3 flex items-center justify-between gap-1.5 shrink-0 border-b border-white/10">
             <button
               type="button"
               onClick={() => setScreen('dashboard')}
               aria-label={t('backHome')}
-              className="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" />
             </button>
 
             <SmartersLogo compact />
@@ -452,15 +453,15 @@ export function LiveTvScreen() {
               type="button"
               onClick={() => setSidebarOpen(false)}
               aria-label="Kenar çubuğunu gizle"
-              className="p-2 rounded-lg hover:bg-white/10 text-white cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-white/10 text-white cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Search in Categories Bar (keyboard opens only on click/OK) */}
-          <div className="bg-[#0D0D0D] px-3.5 py-2.5 flex items-center gap-2.5 border-b border-white/10 shrink-0">
-            <Search className="w-4 h-4 text-slate-300 shrink-0" />
+          <div className="bg-[#0D0D0D] px-3 py-2 flex items-center gap-2 border-b border-white/10 shrink-0">
+            <Search className="w-3.5 h-3.5 text-slate-300 shrink-0" />
             <TvSafeInput
               type="text"
               activeInputMode="search"
@@ -468,23 +469,23 @@ export function LiveTvScreen() {
               value={categorySearch}
               onChange={(e) => setCategorySearch(e.target.value)}
               placeholder={t('searchCategories')}
-              className="w-full bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none"
+              className="w-full bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none"
             />
           </div>
 
           {/* Category Rows */}
-          <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1">
+          <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-0.5">
             <button
               type="button"
               onClick={() => setSelectedCategoryId('ALL')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                 selectedCategoryId === 'ALL'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_4px_16px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('allCategories')}</span>
-              <span className="font-mono tabular-nums text-sm opacity-90 shrink-0 ml-2">
+              <span className="font-mono tabular-nums text-xs opacity-90 shrink-0 ml-2">
                 {catalog.liveChannels.length}
               </span>
             </button>
@@ -492,14 +493,14 @@ export function LiveTvScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('FAV')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                 selectedCategoryId === 'FAV'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_4px_16px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('favorites')}</span>
-              <span className="font-mono tabular-nums text-sm opacity-90 shrink-0 ml-2">
+              <span className="font-mono tabular-nums text-xs opacity-90 shrink-0 ml-2">
                 {favorites.live.length}
               </span>
             </button>
@@ -507,14 +508,14 @@ export function LiveTvScreen() {
             <button
               type="button"
               onClick={() => setSelectedCategoryId('RECENT')}
-              className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                 selectedCategoryId === 'RECENT'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_4px_16px_-6px_rgba(124,58,237,0.75)]'
                   : 'text-slate-100 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('recentHistory')}</span>
-              <span className="font-mono tabular-nums text-sm opacity-90 shrink-0 ml-2">
+              <span className="font-mono tabular-nums text-xs opacity-90 shrink-0 ml-2">
                 {recentLiveCount}
               </span>
             </button>
@@ -531,17 +532,17 @@ export function LiveTvScreen() {
                   key={cat.categoryId}
                   type="button"
                   onClick={() => handleSelectCategory(cat.categoryId, cat.isAdult)}
-                  className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     selectedCategoryId === cat.categoryId
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_4px_16px_-6px_rgba(124,58,237,0.75)]'
                       : 'text-slate-100 hover:bg-white/10'
                   }`}
                 >
-                  <span className="truncate flex items-center gap-2 uppercase tracking-wide text-left">
-                    {locked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                  <span className="truncate flex items-center gap-1.5 uppercase tracking-wide text-left">
+                    {locked && <Lock className="w-3 h-3 text-amber-400 shrink-0" />}
                     {cat.categoryName}
                   </span>
-                  <span className="font-mono tabular-nums text-sm opacity-90 shrink-0">
+                  <span className="font-mono tabular-nums text-xs opacity-90 shrink-0">
                     {count}
                   </span>
                 </button>
@@ -554,7 +555,7 @@ export function LiveTvScreen() {
       {/* RIGHT CONTENT PANE */}
       <div className="flex-1 flex flex-col min-w-0 bg-black">
         {/* Top Bar with Centered Category Name + Search + View Mode + Menu */}
-        <header className="h-16 px-4 sm:px-6 border-b border-white/10 bg-black flex items-center justify-between gap-4 shrink-0">
+        <header className="h-13 px-3.5 sm:px-5 border-b border-white/10 bg-black flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 shrink-0">
             {!sidebarOpen && (
               <>
@@ -661,7 +662,7 @@ export function LiveTvScreen() {
                 </button>
               </div>
             ) : (
-              <h1 className="font-display text-base sm:text-lg font-bold tracking-wide text-white uppercase truncate">
+              <h1 className="font-display text-sm sm:text-base font-bold tracking-wide text-white uppercase truncate">
                 {activeCategoryTitle}
               </h1>
             )}
@@ -718,17 +719,17 @@ export function LiveTvScreen() {
           </div>
         </header>
 
-        {/* MAIN AREA: GRID VIEW (EXACT SCREENSHOT 2) OR SPLIT PLAYER VIEW */}
+        {/* MAIN AREA: GRID VIEW OR SPLIT PLAYER VIEW */}
         {viewMode === 'grid' ? (
-          <main className="flex-1 overflow-y-auto p-5">
+          <main className="flex-1 overflow-y-auto p-3.5 sm:p-4">
             {visibleChannels.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-slate-500 gap-2">
-                <Tv className="w-10 h-10 text-slate-700" />
-                <p className="text-sm">{t('emptyCategory')}</p>
+                <Tv className="w-9 h-9 text-slate-700" />
+                <p className="text-xs">{t('emptyCategory')}</p>
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-3">
                   {renderedChannels.map((ch) => (
                     <ChannelWhiteTile
                       key={ch.id}
@@ -740,13 +741,13 @@ export function LiveTvScreen() {
                   ))}
                 </div>
                 {hasMoreChannels && (
-                  <div ref={loadMoreChannelsRef} className="flex justify-center pt-6 pb-4">
+                  <div ref={loadMoreChannelsRef} className="flex justify-center pt-5 pb-3">
                     <button
                       type="button"
                       onClick={() =>
                         setVisibleChannelCount((prev) => Math.min(prev + 80, visibleChannels.length))
                       }
-                      className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-sm font-semibold shadow-lg cursor-pointer"
+                      className="tv-focus px-5 py-2 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-xs font-semibold shadow-lg cursor-pointer"
                     >
                       Daha Fazla Kanal Göster ({renderedChannels.length} / {visibleChannels.length})
                     </button>
@@ -757,8 +758,8 @@ export function LiveTvScreen() {
           </main>
         ) : (
           <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-black">
-            {/* Symmetrical Channel List Column (matches Categories width) */}
-            <div className="w-full md:w-72 lg:w-80 xl:w-[340px] shrink-0 border-b md:border-b-0 md:border-r border-white/10 overflow-y-auto p-2.5 space-y-1 max-h-56 md:max-h-full bg-black">
+            {/* Symmetrical Channel List Column (slightly zoomed-out for TV ergonomics) */}
+            <div className="w-full md:w-60 lg:w-64 xl:w-72 shrink-0 border-b md:border-b-0 md:border-r border-white/10 overflow-y-auto p-2 space-y-0.5 max-h-52 md:max-h-full bg-black">
               {renderedChannels.map((ch) => {
                 const active = activeChannel?.id === ch.id;
                 return (
@@ -768,16 +769,16 @@ export function LiveTvScreen() {
                     onClick={() => handleSplitChannelClick(ch)}
                     onDoubleClick={() => handleSplitChannelDoubleClick(ch)}
                     title="Tam ekran için çift tıklayın"
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-left transition-all cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-full text-left transition-colors cursor-pointer ${
                       active
-                        ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                        ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_4px_16px_-6px_rgba(124,58,237,0.75)]'
                         : 'hover:bg-white/10 text-slate-200'
                     }`}
                   >
-                    <span className="w-7 text-xs font-mono tabular-nums opacity-75 text-right shrink-0">
+                    <span className="w-6 text-[11px] font-mono tabular-nums opacity-75 text-right shrink-0">
                       {ch.num}
                     </span>
-                    <div className="w-9 h-9 rounded-full bg-white p-1 shrink-0 overflow-hidden flex items-center justify-center">
+                    <div className="w-7 h-7 rounded-full bg-white p-0.5 shrink-0 overflow-hidden flex items-center justify-center">
                       <MediaPoster
                         src={ch.logo}
                         alt={ch.name}
@@ -785,19 +786,19 @@ export function LiveTvScreen() {
                         className="w-full h-full object-contain"
                       />
                     </div>
-                    <span className="text-sm font-medium truncate flex-1">{ch.name}</span>
-                    {ch.tvArchive && <History className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                    <span className="text-xs font-medium truncate flex-1">{ch.name}</span>
+                    {ch.tvArchive && <History className="w-3 h-3 text-amber-400 shrink-0" />}
                   </button>
                 );
               })}
               {hasMoreChannels && (
-                <div ref={loadMoreChannelsRef} className="pt-2 pb-3 flex justify-center">
+                <div ref={loadMoreChannelsRef} className="pt-2 pb-2 flex justify-center">
                   <button
                     type="button"
                     onClick={() =>
                       setVisibleChannelCount((prev) => Math.min(prev + 80, visibleChannels.length))
                     }
-                    className="tv-focus w-full px-4 py-2 rounded-full bg-[#161616] hover:bg-white/10 border border-white/15 text-xs font-semibold text-slate-200 cursor-pointer"
+                    className="tv-focus w-full px-3 py-1.5 rounded-full bg-[#161616] hover:bg-white/10 border border-white/15 text-xs font-semibold text-slate-200 cursor-pointer"
                   >
                     Daha Fazla ({renderedChannels.length} / {visibleChannels.length})
                   </button>
@@ -811,7 +812,7 @@ export function LiveTvScreen() {
                 <>
                   <div
                     ref={splitPlayerBoxRef}
-                    className="relative w-full flex-1 min-h-[240px] bg-black border-b border-white/10 overflow-hidden"
+                    className="relative w-full flex-1 min-h-[220px] bg-black border-b border-white/10 overflow-hidden"
                   >
                     <HlsVideoPlayer
                       streamUrl={(streamChannel || activeChannel).streamUrl}
@@ -826,36 +827,36 @@ export function LiveTvScreen() {
                     />
                   </div>
 
-                  <div className="shrink-0 px-5 py-3.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 bg-black">
+                  <div className="shrink-0 px-4 py-2.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 bg-black">
                     <div
                       className="min-w-0 cursor-pointer select-none"
                       onDoubleClick={triggerSplitFullscreen}
                       title="Tam ekran için çift tıklayın"
                     >
-                      <h2 className="font-display text-base sm:text-lg font-bold text-white truncate">
+                      <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
                         {activeChannel.name}
                       </h2>
-                      <p className="text-xs text-slate-400">{activeChannel.categoryName}</p>
+                      <p className="text-[11px] text-slate-400">{activeChannel.categoryName}</p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => zapChannel(-1)}
-                        className="p-2 rounded-lg bg-[#141414] hover:bg-white/15 border border-white/10 text-white cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#141414] hover:bg-white/15 border border-white/10 text-white cursor-pointer"
                       >
                         <ChevronUp className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => zapChannel(1)}
-                        className="p-2 rounded-lg bg-[#141414] hover:bg-white/15 border border-white/10 text-white cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#141414] hover:bg-white/15 border border-white/10 text-white cursor-pointer"
                       >
                         <ChevronDown className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={triggerSplitFullscreen}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)] transition-all cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold shadow-[0_4px_16px_-6px_rgba(124,58,237,0.75)] transition-all cursor-pointer"
                       >
                         <Maximize2 className="w-3.5 h-3.5" />
                         {t('fullscreen')}
@@ -863,17 +864,17 @@ export function LiveTvScreen() {
                     </div>
                   </div>
 
-                  <div className="shrink-0 p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4 bg-black">
-                    <div className="rounded-xl bg-[#0A0A0A] border border-white/10 p-4">
-                      <div className="text-xs font-semibold text-fuchsia-400 mb-1">
+                  <div className="shrink-0 p-3 grid grid-cols-1 md:grid-cols-2 gap-3 bg-black">
+                    <div className="rounded-xl bg-[#0A0A0A] border border-white/10 p-3">
+                      <div className="text-[11px] font-semibold text-fuchsia-400 mb-0.5">
                         {t('nowPlaying')}
                       </div>
                       {currentNow ? (
                         <>
-                          <div className="text-sm font-semibold text-white truncate">
+                          <div className="text-xs sm:text-sm font-semibold text-white truncate">
                             {currentNow.title}
                           </div>
-                          <div className="text-xs font-mono tabular-nums text-slate-400 mt-1">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
                             {formatTime(currentNow.start)} – {formatTime(currentNow.end)}
                           </div>
                         </>
@@ -882,16 +883,16 @@ export function LiveTvScreen() {
                       )}
                     </div>
 
-                    <div className="rounded-xl bg-[#0A0A0A] border border-white/10 p-4">
-                      <div className="text-xs font-semibold text-slate-400 mb-1">
+                    <div className="rounded-xl bg-[#0A0A0A] border border-white/10 p-3">
+                      <div className="text-[11px] font-semibold text-slate-400 mb-0.5">
                         {t('nextProgram')}
                       </div>
                       {currentNext ? (
                         <>
-                          <div className="text-sm font-semibold text-white truncate">
+                          <div className="text-xs sm:text-sm font-semibold text-white truncate">
                             {currentNext.title}
                           </div>
-                          <div className="text-xs font-mono tabular-nums text-slate-400 mt-1">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
                             {formatTime(currentNext.start)} – {formatTime(currentNext.end)}
                           </div>
                         </>
