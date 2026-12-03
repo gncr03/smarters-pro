@@ -260,6 +260,51 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String fetchText(String urlString) {
+            if (urlString == null || (!urlString.startsWith("https://") && !urlString.startsWith("http://"))) {
+                return "{\"status\":0,\"error\":\"invalid_url\"}";
+            }
+            HttpURLConnection conn = null;
+            try {
+                conn = openConnectionFollowingRedirects(urlString);
+                int statusCode = conn.getResponseCode();
+                InputStream stream = statusCode >= 200 && statusCode < 300
+                    ? conn.getInputStream()
+                    : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedInputStream bis = new BufferedInputStream(stream)) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = bis.read(buf)) != -1) {
+                            sb.append(new String(buf, 0, n, "UTF-8"));
+                            if (sb.length() > 65536) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                JSONObject result = new JSONObject();
+                result.put("status", statusCode);
+                result.put("body", sb.toString());
+                return result.toString();
+            } catch (Exception e) {
+                try {
+                    JSONObject result = new JSONObject();
+                    result.put("status", 0);
+                    result.put("error", e.getMessage() != null ? e.getMessage() : "network_error");
+                    return result.toString();
+                } catch (Exception ignored) {
+                    return "{\"status\":0,\"error\":\"network_error\"}";
+                }
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }
+
+        @JavascriptInterface
         public void downloadAndInstallApk(String apkUrl) {
             if (apkUrl == null || (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://"))) {
                 emitOtaEvent("error", 0, 0, 0, "Geçersiz APK indirme adresi.");

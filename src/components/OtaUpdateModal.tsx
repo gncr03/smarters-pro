@@ -12,7 +12,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {
   checkForOtaUpdate,
-  fetchRemoteOtaManifest,
+  fetchRemoteOtaManifestDetailed,
   getInstalledAppVersion,
   startOtaDownloadAndInstall,
   type OtaProgressEvent,
@@ -68,9 +68,11 @@ export function OtaUpdateModal({
 
     try {
       const installed = getInstalledAppVersion();
-      const remote = await fetchRemoteOtaManifest();
+      const {manifest: remote, error} = await fetchRemoteOtaManifestDetailed();
       if (!remote) {
-        setManualError('Güncelleme sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edin.');
+        setManualError(
+          error || 'Güncelleme sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edin.'
+        );
         setLatestManifest(null);
         return;
       }

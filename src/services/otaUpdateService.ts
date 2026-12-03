@@ -1,12 +1,23 @@
 export const OTA_VERSION_URL =
   'https://raw.githubusercontent.com/gncr03/smarters-pro/main/version.json';
 
+const OTA_FALLBACK_URLS = [
+  OTA_VERSION_URL,
+  'https://cdn.jsdelivr.net/gh/gncr03/smarters-pro@main/version.json',
+];
+
 export interface OtaRemoteManifest {
   versionCode: number;
   versionName: string;
   apkUrl: string;
   releaseNotes?: string;
   forceUpdate?: boolean;
+}
+
+export interface OtaManifestFetchResult {
+  manifest: OtaRemoteManifest | null;
+  statusCode?: number;
+  error?: string;
 }
 
 export interface OtaUpdateCheckResult {
@@ -36,6 +47,7 @@ interface NativeSmartersOtaBridge {
   getAppVersionName: () => string;
   canInstallPackages: () => boolean;
   downloadAndInstallApk: (apkUrl: string) => void;
+  fetchText?: (url: string) => string;
 }
 
 declare global {
@@ -116,8 +128,12 @@ function parseRemoteManifest(raw: unknown): OtaRemoteManifest | null {
   };
 }
 
-async function fetchVersionJsonRaw(): Promise<unknown> {
-  const urlWithCacheBust = `${OTA_VERSION_URL}?t=${Date.now()}`;
+async function fetchJsonFromSingleUrl(url: string): Promise<{
+  data: unknown;
+  statusCode?: number;
+}> {
+  const urlWithCacheBust = `${url}?t=${Date.now()}`;
+  let lastStatusCode: number | undefined;
 
   try {
     const controller = new AbortController();
@@ -128,11 +144,27 @@ async function fetchVersionJsonRaw(): Promise<unknown> {
       signal: controller.signal,
     });
     clearTimeout(timeout);
+    lastStatusCode = res.status;
     if (res.ok) {
-      return await res.json();
+      return {data: await res.json(), statusCode: res.status};
     }
   } catch {
-    // Fallback to CapacitorHttp on native Android if WebView fetch was blocked
+    // Fallback to native Android HTTP bridges if WebView fetch was blocked
+  }
+
+  if (typeof window !== 'undefined' && typeof window.SmartersOta?.fetchText === 'function') {
+    try {
+      const rawResp = window.SmartersOta.fetchText(urlWithCacheBust);
+      const parsed = JSON.parse(rawResp) as {status?: number; body?: string};
+      if (parsed.status) {
+        lastStatusCode = parsed.status;
+      }
+      if (parsed.status && parsed.status >= 200 && parsed.status < 300 && parsed.body) {
+        return {data: JSON.parse(parsed.body), statusCode: parsed.status};
+      }
+    } catch {
+      // Continue to CapacitorHttp fallback
+    }
   }
 
   const capHttp = (
@@ -152,29 +184,78 @@ async function fetchVersionJsonRaw(): Promise<unknown> {
   ).Capacitor?.Plugins?.CapacitorHttp;
 
   if (capHttp?.get) {
-    const res = await capHttp.get({
-      url: urlWithCacheBust,
-      connectTimeout: 8000,
-      readTimeout: 8000,
-    });
-    if (res.status >= 200 && res.status < 300) {
-      if (typeof res.data === 'string') {
-        return JSON.parse(res.data);
+    try {
+      const res = await capHttp.get({
+        url: urlWithCacheBust,
+        connectTimeout: 8000,
+        readTimeout: 8000,
+      });
+      lastStatusCode = res.status;
+      if (res.status >= 200 && res.status < 300) {
+        if (typeof res.data === 'string') {
+          return {data: JSON.parse(res.data), statusCode: res.status};
+        }
+        return {data: res.data, statusCode: res.status};
       }
-      return res.data;
+    } catch {
+      // Ignore fallback error
     }
   }
 
-  return null;
+  return {data: null, statusCode: lastStatusCode};
+}
+
+export async function fetchRemoteOtaManifestDetailed(): Promise<OtaManifestFetchResult> {
+  let lastStatusCode: number | undefined;
+
+  for (const url of OTA_FALLBACK_URLS) {
+    try {
+      const {data, statusCode} = await fetchJsonFromSingleUrl(url);
+      if (statusCode) {
+        lastStatusCode = statusCode;
+      }
+      if (data) {
+        const manifest = parseRemoteManifest(data);
+        if (manifest) {
+          return {manifest, statusCode: statusCode ?? 200};
+        }
+        return {
+          manifest: null,
+          statusCode: statusCode ?? 200,
+          error: 'version.json formatı geçersiz. versionCode ve apkUrl alanlarını kontrol edin.',
+        };
+      }
+    } catch {
+      // Try next fallback URL
+    }
+  }
+
+  if (lastStatusCode === 404 || lastStatusCode === 403) {
+    return {
+      manifest: null,
+      statusCode: lastStatusCode,
+      error: `GitHub sürüm dosyasına erişilemedi (HTTP ${lastStatusCode}). "gncr03/smarters-pro" deposu GitHub'da Gizli (Private) olabilir; güncelleme için depoyu Public (Herkese Açık) yapın.`,
+    };
+  }
+
+  if (lastStatusCode && lastStatusCode >= 500) {
+    return {
+      manifest: null,
+      statusCode: lastStatusCode,
+      error: `GitHub güncelleme sunucusu geçici hata döndürdü (HTTP ${lastStatusCode}). Birkaç dakika sonra tekrar deneyin.`,
+    };
+  }
+
+  return {
+    manifest: null,
+    statusCode: lastStatusCode,
+    error: 'Güncelleme sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edin.',
+  };
 }
 
 export async function fetchRemoteOtaManifest(): Promise<OtaRemoteManifest | null> {
-  try {
-    const raw = await fetchVersionJsonRaw();
-    return parseRemoteManifest(raw);
-  } catch {
-    return null;
-  }
+  const result = await fetchRemoteOtaManifestDetailed();
+  return result.manifest;
 }
 
 export async function checkForOtaUpdate(): Promise<OtaUpdateCheckResult | null> {
