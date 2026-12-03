@@ -15,6 +15,7 @@ import {MacPanelScreen} from './components/MacPanelScreen';
 import {MoviesScreen} from './components/MoviesScreen';
 import {MultiScreenView} from './components/MultiScreenView';
 import {SeriesScreen} from './components/SeriesScreen';
+import {SplashIntro} from './components/SplashIntro';
 import {TopBar} from './components/TopBar';
 import {SmartersProvider, useSmarters} from './context/SmartersContext';
 import {useTvRemoteNavigation} from './hooks/useTvRemoteNavigation';
@@ -23,6 +24,7 @@ function SmartersShell() {
   const {screen, setScreen, activeProfile, activePlayer, closePlayer} = useSmarters();
   const [dismissPortraitBanner, setDismissPortraitBanner] = useState(false);
   const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [showSplash, setShowSplash] = useState(() => screen !== 'mac_panel');
   const lastExitAttemptRef = useRef<number>(0);
   const exitToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -80,6 +82,8 @@ function SmartersShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-black text-slate-100">
+      {showSplash && <SplashIntro onComplete={() => setShowSplash(false)} />}
+
       {/* Portrait-only compact prompt on phones so Android TV / landscape screens stay untouched */}
       {!dismissPortraitBanner && (
         <div className="hidden max-sm:portrait:flex items-center justify-between gap-3 px-4 py-2 bg-[#006B7D] text-white text-xs shrink-0 z-30">

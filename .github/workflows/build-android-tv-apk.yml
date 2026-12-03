@@ -38,13 +38,29 @@ jobs:
           npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
 
-      - name: Apply Android TV Landscape Manifest, MainActivity & Banner
+      - name: Apply Android TV Landscape Manifest, MainActivity, Logo & Splash
         run: |
           mkdir -p android/app/src/main/res/drawable
           mkdir -p android/app/src/main/java/com/smarterspro/androidtv
           cp android-tv/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android-tv/MainActivity.java android/app/src/main/java/com/smarterspro/androidtv/MainActivity.java
-          cp android-tv/tv_banner.xml android/app/src/main/res/drawable/tv_banner.xml
+          rm -f android/app/src/main/res/drawable/tv_banner.xml
+          cp android-tv/tv_banner.png android/app/src/main/res/drawable/tv_banner.png
+          # Replace Capacitor default launcher icons & adaptive XMLs with custom 3D app logo
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/$dir"
+            cp android-tv/ic_launcher.png "android/app/src/main/res/$dir/ic_launcher.png"
+            cp android-tv/ic_launcher.png "android/app/src/main/res/$dir/ic_launcher_round.png"
+            cp android-tv/ic_launcher.png "android/app/src/main/res/$dir/ic_launcher_foreground.png"
+          done
+          # Replace native launch splash drawables so app opens immediately with fullscreen black + 3D logo
+          cp android-tv/splash_land.png android/app/src/main/res/drawable/splash.png
+          for sdir in android/app/src/main/res/drawable-*; do
+            if [ -f "$sdir/splash.png" ]; then
+              cp android-tv/splash_land.png "$sdir/splash.png"
+            fi
+          done
           npx cap sync android
 
       - name: Compile Android TV APK (Gradle)
