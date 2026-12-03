@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Clapperboard,
+  Download,
   History,
   LayoutGrid,
   MoreVertical,
@@ -16,6 +17,7 @@ import {useEffect, useState} from 'react';
 import {useSmarters} from '../context/SmartersContext';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {MasterSearchModal} from './MasterSearchModal';
+import {triggerOtaUpdateModal} from './OtaUpdateModal';
 import {SmartersLogo} from './SmartersLogo';
 
 function formatRelativeTime(timestampMs?: number, lang: 'tr' | 'en' = 'tr'): string {
@@ -105,12 +107,12 @@ export function DashboardScreen() {
           </div>
         </div>
 
-        {/* Right: Ana Arama + Account + Settings + Overflow Menu */}
-        <div className="flex items-center gap-3 sm:gap-5 shrink-0">
+        {/* Right: Ana Arama + Güncelle + Account + Settings + Overflow Menu */}
+        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="inline-flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-white/10 text-white text-sm sm:text-base font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="tv-focus inline-flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-white/10 text-white text-sm sm:text-base font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <Search className="w-5 h-5 text-white" />
             <span>{t('masterSearch')}</span>
@@ -118,10 +120,21 @@ export function DashboardScreen() {
 
           <button
             type="button"
+            onClick={triggerOtaUpdateModal}
+            aria-label="Güncelle"
+            title="Uygulamayı Güncelle"
+            className="tv-focus inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs sm:text-sm font-semibold shadow-[0_6px_18px_-6px_rgba(124,58,237,0.85)] transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Güncelle</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setScreen('account')}
             aria-label={t('accountInfo')}
             title={t('accountInfo')}
-            className="p-2 rounded-lg hover:bg-white/10 text-white transition-colors cursor-pointer"
+            className="tv-focus p-2 rounded-lg hover:bg-white/10 text-white transition-colors cursor-pointer"
           >
             <User className="w-5 h-5 fill-white" />
           </button>
@@ -131,7 +144,7 @@ export function DashboardScreen() {
             onClick={() => setScreen('settings')}
             aria-label={t('settings')}
             title={t('settings')}
-            className="p-2 rounded-lg hover:bg-white/10 text-white transition-colors cursor-pointer"
+            className="tv-focus p-2 rounded-lg hover:bg-white/10 text-white transition-colors cursor-pointer"
           >
             <Settings className="w-5 h-5" />
           </button>
@@ -141,7 +154,7 @@ export function DashboardScreen() {
               type="button"
               onClick={() => setMenuOpen((o) => !o)}
               aria-label="Menü"
-              className="p-2 rounded-lg hover:bg-white/10 text-white transition-colors cursor-pointer"
+              className="tv-focus p-2 rounded-lg hover:bg-white/10 text-white transition-colors cursor-pointer"
             >
               <MoreVertical className="w-5 h-5" />
             </button>
@@ -153,6 +166,17 @@ export function DashboardScreen() {
                   onClick={() => setMenuOpen(false)}
                 />
                 <div className="absolute right-0 mt-2 w-52 rounded-xl bg-[#0D0D0D] border border-white/15 shadow-2xl py-1.5 z-40">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      triggerOtaUpdateModal();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-fuchsia-300 hover:bg-white/10 text-left cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-fuchsia-400" />
+                    Güncelle
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

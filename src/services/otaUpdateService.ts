@@ -168,11 +168,19 @@ async function fetchVersionJsonRaw(): Promise<unknown> {
   return null;
 }
 
+export async function fetchRemoteOtaManifest(): Promise<OtaRemoteManifest | null> {
+  try {
+    const raw = await fetchVersionJsonRaw();
+    return parseRemoteManifest(raw);
+  } catch {
+    return null;
+  }
+}
+
 export async function checkForOtaUpdate(): Promise<OtaUpdateCheckResult | null> {
   try {
     const installed = getInstalledAppVersion();
-    const raw = await fetchVersionJsonRaw();
-    const remote = parseRemoteManifest(raw);
+    const remote = await fetchRemoteOtaManifest();
     if (!remote) return null;
 
     if (remote.versionCode > installed.versionCode) {

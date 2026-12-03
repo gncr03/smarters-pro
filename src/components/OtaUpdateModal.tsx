@@ -3,22 +3,30 @@ import {
   CheckCircle2,
   Download,
   Loader2,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   X,
 } from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {
   checkForOtaUpdate,
+  fetchRemoteOtaManifest,
+  getInstalledAppVersion,
   startOtaDownloadAndInstall,
   type OtaProgressEvent,
+  type OtaRemoteManifest,
   type OtaUpdateCheckResult,
 } from '../services/otaUpdateService';
 
 function formatMegabytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 MB';
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function triggerOtaUpdateModal() {
+  window.dispatchEvent(new CustomEvent('smarters:open-ota'));
 }
 
 export function OtaUpdateModal({
@@ -29,6 +37,10 @@ export function OtaUpdateModal({
   readyToDisplay: boolean;
 }) {
   const [updateInfo, setUpdateInfo] = useState<OtaUpdateCheckResult | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualChecking, setManualChecking] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [latestManifest, setLatestManifest] = useState<OtaRemoteManifest | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [progressEvent, setProgressEvent] = useState<OtaProgressEvent>({
     status: 'idle',
@@ -39,51 +51,89 @@ export function OtaUpdateModal({
   });
 
   const cleanupRef = useRef<(() => void) | null>(null);
-  const updateButtonRef = useRef<HTMLButtonElement | null>(null);
+  const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const runManualCheck = useCallback(async () => {
+    setManualOpen(true);
+    setDismissed(false);
+    setManualChecking(true);
+    setManualError(null);
+    setProgressEvent({
+      status: 'idle',
+      progress: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: '',
+    });
+
+    try {
+      const installed = getInstalledAppVersion();
+      const remote = await fetchRemoteOtaManifest();
+      if (!remote) {
+        setManualError('Güncelleme sunucusuna ulaşılamadı. İnternet bağlantınızı kontrol edin.');
+        setLatestManifest(null);
+        return;
+      }
+      setLatestManifest(remote);
+      if (remote.versionCode > installed.versionCode) {
+        setUpdateInfo({
+          currentVersionCode: installed.versionCode,
+          currentVersionName: installed.versionName,
+          remote,
+        });
+      } else {
+        setUpdateInfo(null);
+      }
+    } catch {
+      setManualError('Güncelleme kontrol edilirken bir hata oluştu.');
+    } finally {
+      setManualChecking(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const runCheck = async (forceReopen = false) => {
+    const runSilentCheck = async () => {
       const result = await checkForOtaUpdate();
       if (!active) return;
       if (result) {
         setUpdateInfo(result);
-        if (forceReopen) {
-          setDismissed(false);
-        }
+        setLatestManifest(result.remote);
       }
     };
 
-    void runCheck(false).then(() => {
+    void runSilentCheck().then(() => {
       // Retry once after 6s in case Android TV Wi-Fi was still connecting at cold boot
       retryTimer = setTimeout(() => {
-        if (active) void runCheck(false);
+        if (active) void runSilentCheck();
       }, 6000);
     });
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void runCheck(false);
+        void runSilentCheck();
       }
     };
 
-    const handleManualTrigger = () => {
-      void runCheck(true);
+    const handleManualOpen = () => {
+      void runManualCheck();
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('smarters:check-ota', handleManualTrigger);
+    window.addEventListener('smarters:open-ota', handleManualOpen);
+    window.addEventListener('smarters:check-ota', handleManualOpen);
 
     return () => {
       active = false;
       if (retryTimer) clearTimeout(retryTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('smarters:check-ota', handleManualTrigger);
+      window.removeEventListener('smarters:open-ota', handleManualOpen);
+      window.removeEventListener('smarters:check-ota', handleManualOpen);
     };
-  }, [enabled]);
+  }, [enabled, runManualCheck]);
 
   useEffect(() => {
     return () => {
@@ -92,31 +142,44 @@ export function OtaUpdateModal({
     };
   }, []);
 
-  const visible = Boolean(enabled && readyToDisplay && updateInfo && !dismissed);
+  const visible = Boolean(
+    enabled && readyToDisplay && (manualOpen || (updateInfo && !dismissed))
+  );
   const isDownloading = progressEvent.status === 'downloading';
-  const canDismiss = Boolean(updateInfo && !updateInfo.remote.forceUpdate && !isDownloading);
+  const isForced = Boolean(updateInfo?.remote.forceUpdate);
+  const canDismiss = !isForced && !isDownloading;
+
+  const closeModal = useCallback(() => {
+    if (!canDismiss) return;
+    setManualOpen(false);
+    setDismissed(true);
+  }, [canDismiss]);
 
   useEffect(() => {
-    if (visible) {
+    if (visible && !manualChecking) {
       const timer = setTimeout(() => {
-        updateButtonRef.current?.focus();
+        primaryButtonRef.current?.focus();
       }, 80);
       return () => clearTimeout(timer);
     }
-  }, [visible]);
+  }, [visible, manualChecking]);
 
   useTvBackHandler(() => {
     if (canDismiss) {
-      setDismissed(true);
+      closeModal();
     }
     return true;
   }, visible);
 
-  if (!visible || !updateInfo) {
+  if (!visible) {
     return null;
   }
 
-  const handleStartUpdate = () => {
+  const installed = getInstalledAppVersion();
+  const activeRemote = updateInfo?.remote || latestManifest;
+  const hasNewUpdate = Boolean(updateInfo);
+
+  const handleStartUpdate = (apkUrl: string) => {
     if (isDownloading) return;
     cleanupRef.current?.();
     setProgressEvent({
@@ -126,7 +189,7 @@ export function OtaUpdateModal({
       totalBytes: 0,
       message: 'Güncelleme indiriliyor...',
     });
-    cleanupRef.current = startOtaDownloadAndInstall(updateInfo.remote.apkUrl, (evt) => {
+    cleanupRef.current = startOtaDownloadAndInstall(apkUrl, (evt) => {
       setProgressEvent(evt);
     });
   };
@@ -145,7 +208,7 @@ export function OtaUpdateModal({
         {canDismiss && (
           <button
             type="button"
-            onClick={() => setDismissed(true)}
+            onClick={closeModal}
             aria-label="Kapat"
             className="tv-focus absolute right-4 top-5 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
@@ -157,47 +220,79 @@ export function OtaUpdateModal({
           {/* Header */}
           <div className="flex items-start gap-3.5 pr-6">
             <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#D926B8] flex items-center justify-center shadow-lg shrink-0">
-              <Sparkles className="w-6 h-6 text-white" />
+              {manualChecking ? (
+                <Loader2 className="w-6 h-6 text-white animate-spin" />
+              ) : hasNewUpdate ? (
+                <Sparkles className="w-6 h-6 text-white" />
+              ) : (
+                <CheckCircle2 className="w-6 h-6 text-white" />
+              )}
             </div>
             <div>
               <h2
                 id="ota-update-title"
                 className="font-display text-xl font-bold text-white tracking-tight"
               >
-                Yeni Güncelleme Var
+                {manualChecking
+                  ? 'Güncelleme Kontrol Ediliyor'
+                  : hasNewUpdate
+                    ? 'Yeni Güncelleme Var'
+                    : 'Uygulama Güncelleme'}
               </h2>
               <p className="mt-1 text-xs text-slate-400">
-                Uygulamanın daha yeni bir sürümü yayınlandı.
+                {manualChecking
+                  ? 'GitHub sürüm bilgisi okunuyor...'
+                  : hasNewUpdate
+                    ? 'Uygulamanın daha yeni bir sürümü yayınlandı.'
+                    : manualError
+                      ? 'Sürüm bilgisi alınamadı.'
+                      : 'Uygulamanız şu anda en güncel sürümde.'}
               </p>
             </div>
           </div>
 
           {/* Version Comparison Strip */}
-          <div className="grid grid-cols-2 gap-3 rounded-xl bg-black border border-white/10 p-3.5">
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-slate-500">
-                Mevcut Sürüm
+          {!manualChecking && (
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-black border border-white/10 p-3.5">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-slate-500">
+                  Mevcut Sürüm
+                </div>
+                <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-slate-300">
+                  v{installed.versionName}{' '}
+                  <span className="text-slate-500">({installed.versionCode})</span>
+                </div>
               </div>
-              <div className="mt-0.5 font-mono tabular-nums text-sm font-semibold text-slate-300">
-                v{updateInfo.currentVersionName}{' '}
-                <span className="text-slate-500">({updateInfo.currentVersionCode})</span>
+              <div className="border-l border-white/10 pl-3">
+                <div className="text-[11px] uppercase tracking-wider text-fuchsia-400">
+                  {hasNewUpdate ? 'Yeni Sürüm' : 'Sunucu Sürümü'}
+                </div>
+                <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-white">
+                  {activeRemote ? (
+                    <>
+                      v{activeRemote.versionName}{' '}
+                      <span className="text-fuchsia-300">({activeRemote.versionCode})</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-500">—</span>
+                  )}
+                </div>
               </div>
             </div>
-            <div className="border-l border-white/10 pl-3">
-              <div className="text-[11px] uppercase tracking-wider text-fuchsia-400">
-                Yeni Sürüm
-              </div>
-              <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-white">
-                v{updateInfo.remote.versionName}{' '}
-                <span className="text-fuchsia-300">({updateInfo.remote.versionCode})</span>
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* Optional Release Notes */}
-          {updateInfo.remote.releaseNotes && (
+          {!manualChecking && activeRemote?.releaseNotes && (
             <div className="rounded-xl bg-[#111111] border border-white/10 px-4 py-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
-              {updateInfo.remote.releaseNotes}
+              {activeRemote.releaseNotes}
+            </div>
+          )}
+
+          {/* Manual Check Error */}
+          {!manualChecking && manualError && (
+            <div className="flex items-start gap-2.5 rounded-xl bg-rose-500/10 border border-rose-500/35 px-4 py-3 text-xs text-rose-200 leading-relaxed">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{manualError}</span>
             </div>
           )}
 
@@ -249,7 +344,7 @@ export function OtaUpdateModal({
             </div>
           )}
 
-          {/* Error Notice */}
+          {/* Download Error Notice */}
           {progressEvent.status === 'error' && (
             <div className="flex items-start gap-2.5 rounded-xl bg-rose-500/10 border border-rose-500/35 px-4 py-3 text-xs text-rose-200 leading-relaxed">
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -258,37 +353,55 @@ export function OtaUpdateModal({
           )}
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-1">
-            {canDismiss && (
-              <button
-                type="button"
-                onClick={() => setDismissed(true)}
-                className="tv-focus px-4 py-2.5 rounded-xl bg-[#161616] hover:bg-white/10 border border-white/10 text-sm font-medium text-slate-300 transition-colors cursor-pointer"
-              >
-                Daha Sonra
-              </button>
-            )}
-
-            <button
-              ref={updateButtonRef}
-              type="button"
-              disabled={isDownloading}
-              onClick={handleStartUpdate}
-              className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 disabled:opacity-60 text-white text-sm font-semibold shadow-[0_10px_28px_-8px_rgba(124,58,237,0.8)] transition-all cursor-pointer"
-            >
-              {isDownloading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  İndiriliyor...
-                </>
-              ) : (
-                <>
-                  <Download className="w-4 h-4" />
-                  {progressEvent.status === 'error' ? 'Tekrar Dene' : 'Şimdi Güncelle'}
-                </>
+          {!manualChecking && (
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              {canDismiss && (
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className="tv-focus px-4 py-2.5 rounded-xl bg-[#161616] hover:bg-white/10 border border-white/10 text-sm font-medium text-slate-300 transition-colors cursor-pointer"
+                >
+                  {hasNewUpdate ? 'Daha Sonra' : 'Kapat'}
+                </button>
               )}
-            </button>
-          </div>
+
+              {activeRemote ? (
+                <button
+                  ref={primaryButtonRef}
+                  type="button"
+                  disabled={isDownloading}
+                  onClick={() => handleStartUpdate(activeRemote.apkUrl)}
+                  className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 disabled:opacity-60 text-white text-sm font-semibold shadow-[0_10px_28px_-8px_rgba(124,58,237,0.8)] transition-all cursor-pointer"
+                >
+                  {isDownloading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      İndiriliyor...
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      {progressEvent.status === 'error'
+                        ? 'Tekrar Dene'
+                        : hasNewUpdate
+                          ? 'Şimdi Güncelle'
+                          : 'APK Yeniden İndir'}
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  ref={primaryButtonRef}
+                  type="button"
+                  onClick={() => void runManualCheck()}
+                  className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-sm font-semibold shadow-lg transition-all cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Tekrar Kontrol Et
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
