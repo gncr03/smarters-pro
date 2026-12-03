@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.6",
+  "versionCode": 7,
+  "versionName": "1.0.7",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
-  "releaseNotes": "Canlı TV bölümü daha rahat görünüm için hafif uzaklaştırıldı, kanal açılış hızı sıfır bekleme ve anlık zaman atlaması ile ciddi oranda hızlandırıldı."
+  "releaseNotes": "Ana ekrandaki Canlı TV, Seç İzle ve Seriler kartlarının altındaki Son güncelleme sekmeleri kaldırıldı."
 }

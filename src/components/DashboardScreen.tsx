@@ -7,7 +7,6 @@ import {
   MoreVertical,
   Play,
   RefreshCw,
-  Repeat,
   Search,
   Settings,
   User,
@@ -19,24 +18,6 @@ import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {MasterSearchModal} from './MasterSearchModal';
 import {triggerOtaUpdateModal} from './OtaUpdateModal';
 import {SmartersLogo} from './SmartersLogo';
-
-function formatRelativeTime(timestampMs?: number, lang: 'tr' | 'en' = 'tr'): string {
-  if (!timestampMs) return lang === 'tr' ? 'Az önce' : 'Just now';
-  const diffSec = Math.max(1, Math.floor((Date.now() - timestampMs) / 1000));
-  if (diffSec < 60) {
-    return lang === 'tr' ? `${diffSec} sn önce` : `${diffSec} sec ago`;
-  }
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) {
-    return lang === 'tr' ? `${diffMin} dk önce` : `${diffMin} min ago`;
-  }
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) {
-    return lang === 'tr' ? `${diffHr} sa önce` : `${diffHr} hr ago`;
-  }
-  const diffDays = Math.floor(diffHr / 24);
-  return lang === 'tr' ? `${diffDays} gün önce` : `${diffDays} days ago`;
-}
 
 export function DashboardScreen() {
   const {
@@ -86,12 +67,6 @@ export function DashboardScreen() {
     });
   };
 
-  const handleSyncClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    void refreshCurrentProfile();
-  };
-
-  const relativeSynced = formatRelativeTime(activeProfile?.lastSyncedAt, settings.language);
   const loginDisplay = activeProfile?.name || 'Smarters Pro';
 
   return (
@@ -287,22 +262,6 @@ export function DashboardScreen() {
                 {catalog.liveChannels.length} {t('channelsCount')}
               </p>
             </div>
-
-            {/* Bottom Update Strip */}
-            <div className="bg-[#0D0A30]/45 border-t border-white/15 backdrop-blur-[2px] px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
-              <span className="text-xs lg:text-sm text-white/95 truncate">
-                {t('lastUpdated')}: {relativeSynced}
-              </span>
-              <button
-                type="button"
-                onClick={handleSyncClick}
-                disabled={isLoading}
-                aria-label={t('refreshPlaylist')}
-                className="px-3.5 py-1.5 rounded-md bg-white/95 hover:bg-white text-[#1E1047] shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-              >
-                <Repeat className={`w-4 h-4 lg:w-5 lg:h-5 ${isLoading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
           </div>
 
           {/* RIGHT 8 COLUMNS: TOP 2 CARDS (SEÇ İZLE & SERİLER) + BOTTOM 3 LOGO-MATCHED UTILITY TILES */}
@@ -333,21 +292,6 @@ export function DashboardScreen() {
                     {catalog.vodItems.length} {t('moviesCount')}
                   </p>
                 </div>
-
-                <div className="bg-[#1F083D]/45 border-t border-white/15 px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
-                  <span className="text-xs lg:text-sm text-white/95 truncate">
-                    {t('lastUpdated')}: {relativeSynced}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleSyncClick}
-                    disabled={isLoading}
-                    aria-label={t('refreshPlaylist')}
-                    className="px-3.5 py-1.5 rounded-md bg-white/95 hover:bg-white text-[#1E1047] shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-                  >
-                    <Repeat className={`w-4 h-4 lg:w-5 lg:h-5 ${isLoading ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
               </div>
 
               {/* SERİLER (Logo Deep Orchid -> Electric Magenta-Pink) */}
@@ -371,21 +315,6 @@ export function DashboardScreen() {
                   <p className="mt-1 text-xs font-mono tabular-nums text-white/85">
                     {catalog.seriesItems.length} {t('seriesCount')}
                   </p>
-                </div>
-
-                <div className="bg-[#33082E]/45 border-t border-white/15 px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
-                  <span className="text-xs lg:text-sm text-white/95 truncate">
-                    {t('lastUpdated')}: {relativeSynced}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleSyncClick}
-                    disabled={isLoading}
-                    aria-label={t('refreshPlaylist')}
-                    className="px-3.5 py-1.5 rounded-md bg-white/95 hover:bg-white text-[#1E1047] shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-                  >
-                    <Repeat className={`w-4 h-4 lg:w-5 lg:h-5 ${isLoading ? 'animate-spin' : ''}`} />
-                  </button>
                 </div>
               </div>
             </div>
