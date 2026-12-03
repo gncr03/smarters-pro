@@ -50,10 +50,10 @@ jobs:
           cp android-tv/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp android-tv/file_paths.xml android/app/src/main/res/xml/file_paths.xml
           cp android-tv/MainActivity.java android/app/src/main/java/com/smarterspro/androidtv/MainActivity.java
-          # Copy permanent fixed OTA signing keystore so every build shares the exact same certificate
+          # Decode permanent fixed OTA signing keystore so every build shares the exact same certificate
           mkdir -p ~/.android
-          cp android-tv/debug.keystore android/app/debug.keystore
-          cp android-tv/debug.keystore ~/.android/debug.keystore
+          tr -d '\r\n' < android-tv/ota-debug-keystore.b64.txt | base64 -d > android/app/debug.keystore
+          cp android/app/debug.keystore ~/.android/debug.keystore
           keytool -list -keystore android/app/debug.keystore -storetype PKCS12 -storepass android
           # Sync Gradle versionCode, versionName and fixed signingConfigs.debug from version.json
           node --input-type=commonjs -e '
