@@ -1,6 +1,11 @@
 import {onAuthStateChanged, type User} from 'firebase/auth';
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {TRANSLATIONS} from '../i18n/translations';
+import {
+  deleteCachedCatalog,
+  loadCachedCatalog,
+  saveCachedCatalog,
+} from '../services/catalogCache';
 import {auth, signInWithGoogle, signOutFirebase} from '../services/firebase';
 import {parseM3uPlaylist} from '../services/m3uParser';
 import {
@@ -302,7 +307,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
   );
 
   const saveAndActivateProfile = useCallback(
-    (profile: PlaylistProfile, loaded: LoadedCatalog) => {
+    (profile: PlaylistProfile, loaded: LoadedCatalog, persistCache = true) => {
       setProfiles((prev) => {
         const exists = prev.some((p) => p.id === profile.id);
         if (exists) {
@@ -314,6 +319,9 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
       localStorage.setItem(STORAGE_ACTIVE_PROFILE_ID, profile.id);
       setCatalog(loaded);
       setScreen('dashboard');
+      if (persistCache && profile.type !== 'open_test') {
+        void saveCachedCatalog(profile, loaded);
+      }
     },
     []
   );
@@ -445,11 +453,49 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
   }, []);
 
   const connectMacPlaylist = useCallback(
-    async (pl: ActiveMacPlaylistSnapshot, macIdOverride?: string) => {
+    async (pl: ActiveMacPlaylistSnapshot, macIdOverride?: string, forceRefresh = false) => {
       const targetMacId = macIdOverride || deviceIdentity.macId;
-      setIsLoading(true);
+      const profileId = `mac_${targetMacId}_${pl.id}`;
+      const existingSaved = profiles.find((p) => p.id === profileId);
+      const candidateProfile: PlaylistProfile =
+        pl.type === 'xtream'
+          ? {
+              id: profileId,
+              name: pl.name,
+              type: 'xtream',
+              serverUrl: pl.serverUrl,
+              username: pl.username,
+              password: pl.password,
+              accountInfo: existingSaved?.accountInfo,
+              lastSyncedAt: existingSaved?.lastSyncedAt || Date.now(),
+              source: 'mac',
+              macId: targetMacId,
+              macPlaylistId: pl.id,
+            }
+          : {
+              id: profileId,
+              name: pl.name,
+              type: 'm3u_url',
+              m3uUrl: pl.m3uUrl,
+              lastSyncedAt: existingSaved?.lastSyncedAt || Date.now(),
+              source: 'mac',
+              macId: targetMacId,
+              macPlaylistId: pl.id,
+            };
+
       setErrorMsg(null);
       setMacRevokedNotice(null);
+
+      // Instant startup from local cache: never auto-re-download channels unless credentials changed or user clicks Refresh
+      if (!forceRefresh) {
+        const cached = await loadCachedCatalog(candidateProfile, settings.streamFormat);
+        if (cached) {
+          saveAndActivateProfile(candidateProfile, cached, false);
+          return;
+        }
+      }
+
+      setIsLoading(true);
       try {
         if (pl.type === 'xtream') {
           const {accountInfo, catalog: loaded} = await authenticateAndLoadXtream(
@@ -459,19 +505,11 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
             settings.streamFormat
           );
           const profile: PlaylistProfile = {
-            id: `mac_${targetMacId}_${pl.id}`,
-            name: pl.name,
-            type: 'xtream',
-            serverUrl: pl.serverUrl,
-            username: pl.username,
-            password: pl.password,
+            ...candidateProfile,
             accountInfo,
             lastSyncedAt: Date.now(),
-            source: 'mac',
-            macId: targetMacId,
-            macPlaylistId: pl.id,
           };
-          saveAndActivateProfile(profile, loaded);
+          saveAndActivateProfile(profile, loaded, true);
         } else {
           const content = await fetchM3uFromUrl(pl.m3uUrl);
           const loaded = parseM3uPlaylist(content);
@@ -483,16 +521,10 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
             throw new Error('MAC M3U listesinde oynatılabilir kanal veya medya bulunamadı.');
           }
           const profile: PlaylistProfile = {
-            id: `mac_${targetMacId}_${pl.id}`,
-            name: pl.name,
-            type: 'm3u_url',
-            m3uUrl: pl.m3uUrl,
+            ...candidateProfile,
             lastSyncedAt: Date.now(),
-            source: 'mac',
-            macId: targetMacId,
-            macPlaylistId: pl.id,
           };
-          saveAndActivateProfile(profile, loaded);
+          saveAndActivateProfile(profile, loaded, true);
         }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'MAC çalma listesi yüklenemedi.');
@@ -501,7 +533,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         setIsLoading(false);
       }
     },
-    [saveAndActivateProfile, settings.streamFormat, deviceIdentity.macId]
+    [saveAndActivateProfile, settings.streamFormat, deviceIdentity.macId, profiles]
   );
 
   // AUTOMATICALLY load/reload playlist directly from MAC Panel whenever assigned or edited on this MAC
@@ -543,7 +575,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
   ]);
 
   const openSavedProfile = useCallback(
-    async (profile: PlaylistProfile) => {
+    async (profile: PlaylistProfile, forceRefresh = false) => {
       if (profile.source === 'mac' && profile.macId === deviceIdentity.macId && macSnapshotReady) {
         const stillValid =
           macDevice !== null &&
@@ -552,6 +584,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
           macDevice.activePlaylist?.id === profile.macPlaylistId;
         if (!stillValid) {
           setProfiles((prev) => prev.filter((p) => p.id !== profile.id));
+          void deleteCachedCatalog(profile.id);
           setMacRevokedNotice(
             'MAC adresine tanımlı çalma listesi panelden silindiği için yayın kapatıldı.'
           );
@@ -559,13 +592,23 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         }
       }
 
-      setIsLoading(true);
       setErrorMsg(null);
       setMacRevokedNotice(null);
+
+      // Load saved catalog immediately from IndexedDB without auto-downloading channel updates
+      if (!forceRefresh && profile.type !== 'open_test') {
+        const cached = await loadCachedCatalog(profile, settings.streamFormat);
+        if (cached) {
+          saveAndActivateProfile(profile, cached, false);
+          return;
+        }
+      }
+
+      setIsLoading(true);
       try {
         if (profile.type === 'open_test') {
           const loaded = getOpenSourceStarterCatalog();
-          saveAndActivateProfile({...profile, lastSyncedAt: Date.now()}, loaded);
+          saveAndActivateProfile({...profile, lastSyncedAt: Date.now()}, loaded, false);
           return;
         }
         if (profile.type === 'xtream' && profile.serverUrl && profile.username && profile.password) {
@@ -577,19 +620,20 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
           );
           saveAndActivateProfile(
             {...profile, accountInfo, lastSyncedAt: Date.now()},
-            loaded
+            loaded,
+            true
           );
           return;
         }
         if (profile.type === 'm3u_url' && profile.m3uUrl) {
           const content = await fetchM3uFromUrl(profile.m3uUrl);
           const loaded = parseM3uPlaylist(content);
-          saveAndActivateProfile({...profile, lastSyncedAt: Date.now()}, loaded);
+          saveAndActivateProfile({...profile, lastSyncedAt: Date.now()}, loaded, true);
           return;
         }
         if (profile.type === 'm3u_file' && profile.m3uContent) {
           const loaded = parseM3uPlaylist(profile.m3uContent);
-          saveAndActivateProfile({...profile, lastSyncedAt: Date.now()}, loaded);
+          saveAndActivateProfile({...profile, lastSyncedAt: Date.now()}, loaded, true);
           return;
         }
         throw new Error('Bu profilin bağlantı bilgileri eksik.');
@@ -608,14 +652,14 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
     ]
   );
 
-  // Auto-resume last active profile unless user opened /mac-panel directly
+  // Auto-resume last active profile from local cache unless user opened /mac-panel directly
   useEffect(() => {
     if (screenRef.current === 'mac_panel') return;
     const lastId = localStorage.getItem(STORAGE_ACTIVE_PROFILE_ID);
     if (!lastId) return;
     const found = profiles.find((p) => p.id === lastId);
     if (found && !activeProfile) {
-      void openSavedProfile(found);
+      void openSavedProfile(found, false);
     }
     // Run only on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -623,12 +667,13 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
 
   const refreshCurrentProfile = useCallback(async () => {
     if (!activeProfile) return;
-    await openSavedProfile(activeProfile);
+    await openSavedProfile(activeProfile, true);
   }, [activeProfile, openSavedProfile]);
 
   const deleteProfile = useCallback(
     (id: string) => {
       setProfiles((prev) => prev.filter((p) => p.id !== id));
+      void deleteCachedCatalog(id);
       if (activeProfile?.id === id) {
         setActiveProfile(null);
         setCatalog(EMPTY_CATALOG);

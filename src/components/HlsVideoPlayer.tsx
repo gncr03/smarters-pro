@@ -443,14 +443,14 @@ export function HlsVideoPlayer({
         },
         {
           enableWorker: false,
-          // Generous 512KB stash buffer absorbs IPTV server & Wi-Fi burst jitter without stuttering
+          // Balanced 160KB stash buffer: fast sub-second channel zap while still absorbing jitter
           enableStashBuffer: true,
-          stashInitialSize: 512,
+          stashInitialSize: 160,
           liveBufferLatencyChasing: false,
           lazyLoad: false,
           autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: 24,
-          autoCleanupMinBackwardDuration: 12,
+          autoCleanupMaxBackwardDuration: 18,
+          autoCleanupMinBackwardDuration: 8,
           fixAudioTimestampGap: true,
           accurateSeek: false,
           reuseRedirectedURL: true,
@@ -508,37 +508,38 @@ export function HlsVideoPlayer({
         teardownPlayers();
         video.pause();
         video.removeAttribute('src');
+        video.load();
       };
     }
 
     if (engine === 'hls') {
       const hls = new Hls({
         enableWorker: true,
-        // Deep, stutter-resistant live/VOD buffer with resilient segment retries
+        // Fast channel zap startup with stable live/VOD cushion & resilient retries
         progressive: true,
         lowLatencyMode: false,
         startLevel: -1,
         startFragPrefetch: true,
         initialLiveManifestSize: 1,
-        liveSyncDurationCount: 3,
-        liveMaxLatencyDurationCount: 10,
-        maxBufferLength: isLive ? 25 : 45,
-        maxMaxBufferLength: isLive ? 45 : 90,
-        backBufferLength: isLive ? 15 : 30,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 8,
+        maxBufferLength: isLive ? 20 : 40,
+        maxMaxBufferLength: isLive ? 35 : 80,
+        backBufferLength: isLive ? 12 : 25,
         maxBufferHole: 1.0,
-        maxStarvationDelay: 4,
+        maxStarvationDelay: 2.5,
         highBufferWatchdogPeriod: 2,
         nudgeOffset: 0.2,
         nudgeMaxRetry: 8,
-        manifestLoadingTimeOut: 12000,
+        manifestLoadingTimeOut: 10000,
         manifestLoadingMaxRetry: 5,
-        manifestLoadingRetryDelay: 700,
-        levelLoadingTimeOut: 12000,
+        manifestLoadingRetryDelay: 400,
+        levelLoadingTimeOut: 10000,
         levelLoadingMaxRetry: 5,
-        levelLoadingRetryDelay: 700,
-        fragLoadingTimeOut: 20000,
+        levelLoadingRetryDelay: 400,
+        fragLoadingTimeOut: 18000,
         fragLoadingMaxRetry: 6,
-        fragLoadingRetryDelay: 700,
+        fragLoadingRetryDelay: 400,
       });
 
       hlsRef.current = hls;

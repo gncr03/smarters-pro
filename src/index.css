@@ -54,14 +54,6 @@ button:focus-visible,
 [role="button"]:focus-visible {
   outline: 3px solid #C084FC;
   outline-offset: 2px;
-  box-shadow: 0 0 0 6px rgba(168, 85, 247, 0.3);
+  box-shadow: 0 0 0 5px rgba(168, 85, 247, 0.28);
   z-index: 15;
-}
-
-.tv-focus:focus-visible {
-  transform: scale(1.02);
-}
-
-input.tv-focus:focus-visible {
-  transform: none;
 }

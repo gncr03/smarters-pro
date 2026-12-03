@@ -93,6 +93,18 @@ export function triggerTvBack(): boolean {
   return false;
 }
 
+function isFocusableElement(el: Element | null): el is HTMLElement {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.offsetWidth === 0 && el.offsetHeight === 0) return false;
+  if (el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
+  const tag = el.tagName;
+  if (tag === 'BUTTON' || tag === 'A' || tag === 'SELECT') return true;
+  if (tag === 'INPUT' && (el as HTMLInputElement).type !== 'hidden') return true;
+  if (el.getAttribute('role') === 'button') return true;
+  const tabIndex = el.getAttribute('tabindex');
+  return tabIndex !== null && tabIndex !== '-1';
+}
+
 function getFocusableEntries(): Array<{el: HTMLElement; rect: DOMRect}> {
   const selector = [
     'button:not([disabled])',
@@ -105,14 +117,26 @@ function getFocusableEntries(): Array<{el: HTMLElement; rect: DOMRect}> {
 
   const nodes = document.querySelectorAll<HTMLElement>(selector);
   const entries: Array<{el: HTMLElement; rect: DOMRect}> = [];
+  const vh = window.innerHeight || 1080;
+  const vw = window.innerWidth || 1920;
+
   for (let i = 0; i < nodes.length; i++) {
     const el = nodes[i];
     if (el.offsetWidth === 0 && el.offsetHeight === 0) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
+    // Skip elements far outside the visible TV viewport to keep D-Pad scan under 1ms
+    if (rect.bottom < -450 || rect.top > vh + 450 || rect.right < -250 || rect.left > vw + 250) {
+      continue;
+    }
     entries.push({el, rect});
   }
   return entries;
+}
+
+function focusElementFast(el: HTMLElement) {
+  el.focus({preventScroll: true});
+  el.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'auto'});
 }
 
 function isBackKeyEvent(e: KeyboardEvent): boolean {
@@ -216,6 +240,23 @@ export function useTvRemoteNavigation({onBack, disabled = false}: UseTvRemoteOpt
         return;
       }
 
+      // O(1) fast-path for vertical lists (categories, channels, menus) with zero full-DOM scan
+      if (active && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        const sibling =
+          e.key === 'ArrowDown' ? active.nextElementSibling : active.previousElementSibling;
+        if (isFocusableElement(sibling)) {
+          const ar = active.getBoundingClientRect();
+          const sr = sibling.getBoundingClientRect();
+          const sameColumn = Math.abs(ar.left - sr.left) < 28 && Math.abs(ar.width - sr.width) < 40;
+          const correctDir = e.key === 'ArrowDown' ? sr.top > ar.top + 4 : sr.top < ar.top - 4;
+          if (sameColumn && correctDir) {
+            e.preventDefault();
+            focusElementFast(sibling);
+            return;
+          }
+        }
+      }
+
       const entries = getFocusableEntries();
       if (entries.length === 0) return;
 
@@ -226,8 +267,7 @@ export function useTvRemoteNavigation({onBack, disabled = false}: UseTvRemoteOpt
         const firstPreferred =
           entries.find((item) => item.el.tagName !== 'INPUT' && item.el.tagName !== 'TEXTAREA') ||
           entries[0];
-        firstPreferred.el.focus();
-        firstPreferred.el.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+        focusElementFast(firstPreferred.el);
         return;
       }
 
@@ -278,8 +318,7 @@ export function useTvRemoteNavigation({onBack, disabled = false}: UseTvRemoteOpt
 
       if (bestEl) {
         e.preventDefault();
-        bestEl.focus();
-        bestEl.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+        focusElementFast(bestEl);
       }
     };
 

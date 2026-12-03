@@ -202,6 +202,24 @@ export function LiveTvScreen() {
     return catalog.liveChannels.find((c) => c.id === selectedChannel.id) || selectedChannel;
   }, [catalog.liveChannels, selectedChannel]);
 
+  // Brief 90ms zap debounce so rapid remote channel skipping never chokes on intermediate streams
+  const [streamChannel, setStreamChannel] = useState<LiveChannel | null>(() => activeChannel);
+  useEffect(() => {
+    if (!activeChannel) {
+      setStreamChannel(null);
+      return;
+    }
+    if (!streamChannel || streamChannel.id === activeChannel.id) {
+      setStreamChannel(activeChannel);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setStreamChannel(activeChannel);
+    }, 90);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChannel?.id, activeChannel?.streamUrl]);
+
   const filteredCategories = useMemo(() => {
     if (!categorySearch.trim()) return catalog.liveCategories;
     const q = categorySearch.toLowerCase();
@@ -219,16 +237,21 @@ export function LiveTvScreen() {
   }, [selectedCategoryId, catalog.liveCategories, t]);
 
   const visibleChannels = useMemo(() => {
-    let base = [...catalog.liveChannels];
+    let base: LiveChannel[];
     if (selectedCategoryId === 'FAV') {
-      base = base.filter((ch) => favorites.live.includes(ch.id));
+      const favSet = new Set(favorites.live);
+      base = catalog.liveChannels.filter((ch) => favSet.has(ch.id));
     } else if (selectedCategoryId === 'RECENT') {
-      const recentIds = history.filter((h) => h.kind === 'live').map((h) => h.id);
-      base = recentIds
-        .map((id) => base.find((ch) => ch.id === id))
+      const byId = new Map<string, LiveChannel>();
+      for (const ch of catalog.liveChannels) byId.set(ch.id, ch);
+      base = history
+        .filter((h) => h.kind === 'live')
+        .map((h) => byId.get(h.id))
         .filter((ch): ch is LiveChannel => Boolean(ch));
     } else if (selectedCategoryId !== 'ALL') {
-      base = base.filter((ch) => ch.categoryId === selectedCategoryId);
+      base = catalog.liveChannels.filter((ch) => ch.categoryId === selectedCategoryId);
+    } else {
+      base = catalog.liveChannels;
     }
 
     if (channelSearch.trim()) {
@@ -239,9 +262,10 @@ export function LiveTvScreen() {
     }
 
     if (sortBy === 'az') {
-      base.sort((a, b) => a.name.localeCompare(b.name));
-    } else if (sortBy === 'za') {
-      base.sort((a, b) => b.name.localeCompare(a.name));
+      return [...base].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (sortBy === 'za') {
+      return [...base].sort((a, b) => b.name.localeCompare(a.name));
     }
 
     return base;
@@ -790,7 +814,7 @@ export function LiveTvScreen() {
                     className="relative w-full flex-1 min-h-[240px] bg-black border-b border-white/10 overflow-hidden"
                   >
                     <HlsVideoPlayer
-                      streamUrl={activeChannel.streamUrl}
+                      streamUrl={(streamChannel || activeChannel).streamUrl}
                       title={activeChannel.name}
                       subtitle={activeChannel.categoryName}
                       poster={activeChannel.logo}
