@@ -196,7 +196,7 @@ export function DashboardScreen() {
       {/* Main Smarters Pro Landscape Android TV Bento Grid */}
       <main className="w-full max-w-[1440px] mx-auto flex-1 flex items-center px-5 sm:px-8 py-3">
         <div className="w-full grid grid-cols-12 gap-4 lg:gap-5 items-stretch">
-          {/* LEFT TALL CARD: CANLI TV (Teal-Emerald to Royal Blue Gradient) */}
+          {/* LEFT TALL CARD: CANLI TV (Logo Electric Cyan-Blue -> Royal Indigo) */}
           <div
             role="button"
             tabIndex={0}
@@ -207,7 +207,7 @@ export function DashboardScreen() {
                 setScreen('live');
               }
             }}
-            className="tv-focus col-span-4 group relative rounded-2xl overflow-hidden bg-gradient-to-b from-[#23D69E] via-[#2D93DA] to-[#3B55E6] shadow-2xl flex flex-col justify-between min-h-[300px] lg:min-h-[430px] transition-transform duration-200 hover:scale-[1.01] cursor-pointer"
+            className="tv-focus col-span-4 group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#00B4FF] via-[#2B59FF] to-[#4A25D9] border border-white/15 shadow-[0_14px_38px_-10px_rgba(37,99,255,0.48)] flex flex-col justify-between min-h-[300px] lg:min-h-[430px] transition-transform duration-200 hover:scale-[1.01] cursor-pointer"
           >
             <div className="flex-1 flex flex-col items-center justify-center p-5 lg:p-8 text-center">
               {/* Classic Smarters TV with antenna & play triangle */}
@@ -259,13 +259,13 @@ export function DashboardScreen() {
               <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-wide text-white drop-shadow-sm">
                 {t('liveTv')}
               </h2>
-              <p className="mt-1.5 text-xs font-mono tabular-nums text-white/80">
+              <p className="mt-1.5 text-xs font-mono tabular-nums text-white/85">
                 {catalog.liveChannels.length} {t('channelsCount')}
               </p>
             </div>
 
             {/* Bottom Update Strip */}
-            <div className="bg-black/25 backdrop-blur-[2px] px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
+            <div className="bg-[#0D0A30]/45 border-t border-white/15 backdrop-blur-[2px] px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
               <span className="text-xs lg:text-sm text-white/95 truncate">
                 {t('lastUpdated')}: {relativeSynced}
               </span>
@@ -274,18 +274,18 @@ export function DashboardScreen() {
                 onClick={handleSyncClick}
                 disabled={isLoading}
                 aria-label={t('refreshPlaylist')}
-                className="px-3.5 py-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-900 shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                className="px-3.5 py-1.5 rounded-md bg-white/95 hover:bg-white text-[#1E1047] shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
               >
                 <Repeat className={`w-4 h-4 lg:w-5 lg:h-5 ${isLoading ? 'animate-spin' : ''}`} />
               </button>
             </div>
           </div>
 
-          {/* RIGHT 8 COLUMNS: TOP 2 CARDS (SEÇ İZLE & SERİLER) + BOTTOM 3 SAGE GREEN TILES */}
+          {/* RIGHT 8 COLUMNS: TOP 2 CARDS (SEÇ İZLE & SERİLER) + BOTTOM 3 LOGO-MATCHED UTILITY TILES */}
           <div className="col-span-8 flex flex-col gap-4 lg:gap-5">
             {/* Top Row: SEÇ İZLE + SERİLER */}
             <div className="grid grid-cols-2 gap-4 lg:gap-5 flex-1">
-              {/* SEÇ İZLE (Coral Pink -> Warm Orange) */}
+              {/* SEÇ İZLE / FİLMLER (Logo Indigo-Violet -> Vivid Amethyst) */}
               <div
                 role="button"
                 tabIndex={0}
@@ -296,7 +296,7 @@ export function DashboardScreen() {
                     setScreen('movies');
                   }
                 }}
-                className="tv-focus group relative rounded-2xl overflow-hidden bg-gradient-to-r from-[#EA325F] via-[#F26641] to-[#F7A33A] shadow-2xl flex flex-col justify-between min-h-[210px] lg:min-h-[250px] transition-transform duration-200 hover:scale-[1.01] cursor-pointer"
+                className="tv-focus group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#4C35FF] via-[#8B2EFF] to-[#C026D3] border border-white/15 shadow-[0_14px_38px_-10px_rgba(139,46,255,0.45)] flex flex-col justify-between min-h-[210px] lg:min-h-[250px] transition-transform duration-200 hover:scale-[1.01] cursor-pointer"
               >
                 <div className="flex-1 flex flex-col items-center justify-center p-5 text-center">
                   <div className="w-16 h-16 lg:w-20 lg:h-20 rounded-full border-[4px] lg:border-[5px] border-white flex items-center justify-center mb-3 transition-transform duration-200 group-hover:scale-105">
@@ -310,7 +310,7 @@ export function DashboardScreen() {
                   </p>
                 </div>
 
-                <div className="bg-black/25 px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
+                <div className="bg-[#1F083D]/45 border-t border-white/15 px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
                   <span className="text-xs lg:text-sm text-white/95 truncate">
                     {t('lastUpdated')}: {relativeSynced}
                   </span>
@@ -319,14 +319,14 @@ export function DashboardScreen() {
                     onClick={handleSyncClick}
                     disabled={isLoading}
                     aria-label={t('refreshPlaylist')}
-                    className="px-3.5 py-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-900 shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                    className="px-3.5 py-1.5 rounded-md bg-white/95 hover:bg-white text-[#1E1047] shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                   >
                     <Repeat className={`w-4 h-4 lg:w-5 lg:h-5 ${isLoading ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
               </div>
 
-              {/* SERİLER (Purple Magenta -> Sky Blue) */}
+              {/* SERİLER (Logo Deep Orchid -> Electric Magenta-Pink) */}
               <div
                 role="button"
                 tabIndex={0}
@@ -337,7 +337,7 @@ export function DashboardScreen() {
                     setScreen('series');
                   }
                 }}
-                className="tv-focus group relative rounded-2xl overflow-hidden bg-gradient-to-r from-[#9E3CC7] via-[#7A5EE0] to-[#4AA1F0] shadow-2xl flex flex-col justify-between min-h-[210px] lg:min-h-[250px] transition-transform duration-200 hover:scale-[1.01] cursor-pointer"
+                className="tv-focus group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#9D24E0] via-[#D926B8] to-[#F43F9E] border border-white/15 shadow-[0_14px_38px_-10px_rgba(217,38,184,0.45)] flex flex-col justify-between min-h-[210px] lg:min-h-[250px] transition-transform duration-200 hover:scale-[1.01] cursor-pointer"
               >
                 <div className="flex-1 flex flex-col items-center justify-center p-5 text-center">
                   <Clapperboard className="w-16 h-16 lg:w-20 lg:h-20 text-white stroke-[1.8] mb-3 transition-transform duration-200 group-hover:scale-105" />
@@ -349,7 +349,7 @@ export function DashboardScreen() {
                   </p>
                 </div>
 
-                <div className="bg-black/25 px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
+                <div className="bg-[#33082E]/45 border-t border-white/15 px-4 lg:px-5 py-3 flex items-center justify-between gap-2">
                   <span className="text-xs lg:text-sm text-white/95 truncate">
                     {t('lastUpdated')}: {relativeSynced}
                   </span>
@@ -358,7 +358,7 @@ export function DashboardScreen() {
                     onClick={handleSyncClick}
                     disabled={isLoading}
                     aria-label={t('refreshPlaylist')}
-                    className="px-3.5 py-1.5 rounded-md bg-white hover:bg-slate-100 text-slate-900 shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                    className="px-3.5 py-1.5 rounded-md bg-white/95 hover:bg-white text-[#1E1047] shadow-md transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                   >
                     <Repeat className={`w-4 h-4 lg:w-5 lg:h-5 ${isLoading ? 'animate-spin' : ''}`} />
                   </button>
@@ -366,12 +366,12 @@ export function DashboardScreen() {
               </div>
             </div>
 
-            {/* Bottom Row: 3 Iconic Sage-Green Utility Tiles */}
+            {/* Bottom Row: 3 Logo-Palette Utility Tiles (Electric Blue -> Violet -> Magenta) */}
             <div className="grid grid-cols-3 gap-4 lg:gap-5">
               <button
                 type="button"
                 onClick={() => setScreen('epg')}
-                className="tv-focus rounded-xl bg-[#69A67D] hover:bg-[#74B589] px-3 lg:px-5 py-5 lg:py-7 flex items-center justify-center gap-2.5 lg:gap-3.5 text-white shadow-lg transition-all duration-200 hover:scale-[1.01] cursor-pointer"
+                className="tv-focus rounded-xl bg-gradient-to-r from-[#1A3499] via-[#2F46CC] to-[#4938D6] hover:from-[#2241B8] hover:via-[#3A54E0] hover:to-[#5A47EB] border border-[#60A5FA]/35 px-3 lg:px-5 py-5 lg:py-7 flex items-center justify-center gap-2.5 lg:gap-3.5 text-white shadow-[0_10px_26px_-10px_rgba(59,130,246,0.45)] transition-all duration-200 hover:scale-[1.01] cursor-pointer"
               >
                 <BookOpen className="w-5 h-5 lg:w-7 lg:h-7 text-white shrink-0" />
                 <span className="font-display text-xs sm:text-sm lg:text-base font-bold tracking-wide whitespace-nowrap truncate">
@@ -382,7 +382,7 @@ export function DashboardScreen() {
               <button
                 type="button"
                 onClick={() => setScreen('multiscreen')}
-                className="tv-focus rounded-xl bg-[#69A67D] hover:bg-[#74B589] px-3 lg:px-5 py-5 lg:py-7 flex items-center justify-center gap-2.5 lg:gap-3.5 text-white shadow-lg transition-all duration-200 hover:scale-[1.01] cursor-pointer"
+                className="tv-focus rounded-xl bg-gradient-to-r from-[#4527B8] via-[#6D28D9] to-[#9333EA] hover:from-[#5432D6] hover:via-[#7E35EE] hover:to-[#A845F7] border border-[#C084FC]/35 px-3 lg:px-5 py-5 lg:py-7 flex items-center justify-center gap-2.5 lg:gap-3.5 text-white shadow-[0_10px_26px_-10px_rgba(147,51,234,0.45)] transition-all duration-200 hover:scale-[1.01] cursor-pointer"
               >
                 <LayoutGrid className="w-5 h-5 lg:w-7 lg:h-7 text-white shrink-0" />
                 <span className="font-display text-xs sm:text-sm lg:text-base font-bold tracking-wide whitespace-nowrap truncate">
@@ -393,7 +393,7 @@ export function DashboardScreen() {
               <button
                 type="button"
                 onClick={() => setScreen('catchup')}
-                className="tv-focus rounded-xl bg-[#69A67D] hover:bg-[#74B589] px-3 lg:px-5 py-5 lg:py-7 flex items-center justify-center gap-2.5 lg:gap-3.5 text-white shadow-lg transition-all duration-200 hover:scale-[1.01] cursor-pointer"
+                className="tv-focus rounded-xl bg-gradient-to-r from-[#86198F] via-[#B81D99] to-[#DB2777] hover:from-[#9E20A8] hover:via-[#CF26AE] hover:to-[#EC3B8B] border border-[#F472B6]/35 px-3 lg:px-5 py-5 lg:py-7 flex items-center justify-center gap-2.5 lg:gap-3.5 text-white shadow-[0_10px_26px_-10px_rgba(219,39,119,0.45)] transition-all duration-200 hover:scale-[1.01] cursor-pointer"
               >
                 <History className="w-5 h-5 lg:w-7 lg:h-7 text-white shrink-0" />
                 <span className="font-display text-xs sm:text-sm lg:text-base font-bold tracking-wide whitespace-nowrap truncate">
