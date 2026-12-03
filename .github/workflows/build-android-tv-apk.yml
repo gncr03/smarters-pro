@@ -1,0 +1,78 @@
+name: Build Android TV Landscape APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Compile Smarters Pro Android TV APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Dependencies & Build Web Bundle
+        run: |
+          npm install
+          npm run build
+
+      - name: Install Capacitor Android & Generate Android Project
+        run: |
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+
+      - name: Apply Android TV Landscape Manifest, MainActivity & Banner
+        run: |
+          mkdir -p android/app/src/main/res/drawable
+          mkdir -p android/app/src/main/java/com/smarterspro/androidtv
+          cp android-tv/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp android-tv/MainActivity.java android/app/src/main/java/com/smarterspro/androidtv/MainActivity.java
+          cp android-tv/tv_banner.xml android/app/src/main/res/drawable/tv_banner.xml
+          npx cap sync android
+
+      - name: Compile Android TV APK (Gradle)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare Output APK
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/SmartersPro-AndroidTV-Landscape.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartersPro-AndroidTV-Landscape-APK
+          path: release-apk/SmartersPro-AndroidTV-Landscape.apk
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-tv-latest
+          name: Smarters Pro Android TV (Landscape APK)
+          body: |
+            Otomatik derlenen **Android TV Yatay (Landscape)** APK dosyası.
+            - Android TV Leanback & Kumanda (D-Pad) uyumlu
+            - Yatay ekran (`sensorLandscape`) kilitli
+            - Xtream Codes API & M3U doğrudan oynatma destekli
+          files: release-apk/SmartersPro-AndroidTV-Landscape.apk
+          make_latest: true

@@ -1,0 +1,257 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == '4972189@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMacId(macId) {
+      return macId is string && macId.size() == 12 && macId.matches('^[0-9A-F]{12}$');
+    }
+
+    function isValidActivePlaylist(pl) {
+      return pl == null || (
+        pl is map
+        && pl.keys().hasAll(['id', 'name', 'type', 'serverUrl', 'username', 'password', 'm3uUrl'])
+        && pl.keys().hasOnly(['id', 'name', 'type', 'serverUrl', 'username', 'password', 'm3uUrl'])
+        && isValidId(pl.id)
+        && pl.name is string && pl.name.size() >= 1 && pl.name.size() <= 100
+        && pl.type is string && pl.type in ['xtream', 'm3u_url']
+        && pl.serverUrl is string && pl.serverUrl.size() <= 500
+        && pl.username is string && pl.username.size() <= 120
+        && pl.password is string && pl.password.size() <= 120
+        && pl.m3uUrl is string && pl.m3uUrl.size() <= 1000
+        && (
+          (pl.type == 'xtream' && pl.serverUrl.size() >= 1 && pl.username.size() >= 1) ||
+          (pl.type == 'm3u_url' && pl.m3uUrl.size() >= 1)
+        )
+      );
+    }
+
+    function isValidMacDevice(data) {
+      return data.keys().hasAll([
+          'macAddress',
+          'label',
+          'status',
+          'ownerId',
+          'activePlaylist',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'macAddress',
+          'deviceKey',
+          'label',
+          'status',
+          'ownerId',
+          'activePlaylist',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.macAddress is string
+        && data.macAddress.size() == 17
+        && data.macAddress.matches('^([0-9A-F]{2}:){5}[0-9A-F]{2}$')
+        && (!('deviceKey' in data) || (data.deviceKey is string && data.deviceKey.size() <= 12))
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 80
+        && data.status is string
+        && data.status in ['active', 'suspended']
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && isValidActivePlaylist(data.activePlaylist)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMacPlaylist(data, expectedMacId) {
+      return data.keys().hasAll([
+          'macId',
+          'ownerId',
+          'name',
+          'type',
+          'serverUrl',
+          'username',
+          'password',
+          'm3uUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'macId',
+          'ownerId',
+          'name',
+          'type',
+          'serverUrl',
+          'username',
+          'password',
+          'm3uUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.macId is string
+        && data.macId == expectedMacId
+        && isValidMacId(data.macId)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.type is string
+        && data.type in ['xtream', 'm3u_url']
+        && data.serverUrl is string
+        && data.serverUrl.size() <= 500
+        && data.username is string
+        && data.username.size() <= 120
+        && data.password is string
+        && data.password.size() <= 120
+        && data.m3uUrl is string
+        && data.m3uUrl.size() <= 1000
+        && (
+          (data.type == 'xtream' && data.serverUrl.size() >= 1 && data.username.size() >= 1) ||
+          (data.type == 'm3u_url' && data.m3uUrl.size() >= 1)
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Trusted admin UID registry (console-managed)
+    match /admins/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Registered MAC devices
+    match /macDevices/{macId} {
+      // Single-document lookup by exact 48-bit MAC ID allows TV/player auto-sync without Google login on TV;
+      // list/create/update/delete remain strictly restricted to verified owners and admins.
+      allow get: if isValidMacId(macId);
+
+      // Pillar 8: zero get()/exists() calls inside allow list
+      allow list: if isVerifiedUser()
+        && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidMacId(macId)
+        && isValidMacDevice(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidMacId(macId)
+        && isValidMacDevice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().macAddress == existing().macAddress
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['label', 'status', 'activePlaylist', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidMacId(macId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Playlists assigned to a MAC device (Master Gate checks parent MacDevice)
+      match /playlists/{playlistId} {
+        function parentMacExists() {
+          return exists(/databases/$(database)/documents/macDevices/$(macId));
+        }
+
+        function isParentMacOwner() {
+          return parentMacExists()
+            && get(/databases/$(database)/documents/macDevices/$(macId)).data.ownerId == request.auth.uid;
+        }
+
+        allow get: if isVerifiedUser()
+          && isValidMacId(macId)
+          && isValidId(playlistId)
+          && (isParentMacOwner() || isAdmin());
+
+        // Pillar 8: zero get()/exists() calls inside allow list
+        allow list: if isVerifiedUser()
+          && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidMacId(macId)
+          && isValidId(playlistId)
+          && isValidMacPlaylist(incoming(), macId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentMacExists()
+          && (
+            (isParentMacOwner() && incoming().ownerId == request.auth.uid) ||
+            (isAdmin() && incoming().ownerId == get(/databases/$(database)/documents/macDevices/$(macId)).data.ownerId)
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidMacId(macId)
+          && isValidId(playlistId)
+          && isValidMacPlaylist(incoming(), macId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().macId == existing().macId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isParentMacOwner() &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name',
+                'type',
+                'serverUrl',
+                'username',
+                'password',
+                'm3uUrl',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidMacId(macId)
+          && isValidId(playlistId)
+          && (isParentMacOwner() || isAdmin());
+      }
+    }
+  }
+}

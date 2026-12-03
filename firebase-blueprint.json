@@ -1,0 +1,161 @@
+{
+  "entities": {
+    "MacDevice": {
+      "title": "MacDevice",
+      "description": "A registered IPTV player device identified by its MAC address with an embedded active playlist snapshot for automatic zero-login player sync.",
+      "type": "object",
+      "properties": {
+        "macAddress": {
+          "type": "string",
+          "description": "Formatted uppercase MAC address (AA:BB:CC:DD:EE:FF).",
+          "minLength": 17,
+          "maxLength": 17,
+          "pattern": "^([0-9A-F]{2}:){5}[0-9A-F]{2}$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable device label (e.g. Salon TV).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "description": "Activation status of the MAC device.",
+          "enum": ["active", "suspended"]
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the panel owner who registered this MAC.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activePlaylist": {
+          "type": "object",
+          "description": "Currently active playlist assigned to this MAC device, or null when revoked/empty."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the MAC device was registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the MAC device was last updated."
+        }
+      },
+      "required": ["macAddress", "label", "status", "ownerId", "activePlaylist", "createdAt", "updatedAt"]
+    },
+    "MacPlaylist": {
+      "title": "MacPlaylist",
+      "description": "An IPTV playlist (Xtream Codes or M3U URL) assigned to a MAC device from the MAC Panel.",
+      "type": "object",
+      "properties": {
+        "macId": {
+          "type": "string",
+          "description": "Normalized 12-character hex MAC document ID matching the parent MacDevice.",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^[0-9A-F]{12}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner matching the parent MacDevice.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the playlist.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "description": "Playlist connection type.",
+          "enum": ["xtream", "m3u_url"]
+        },
+        "serverUrl": {
+          "type": "string",
+          "description": "Xtream server base URL (empty string for m3u_url).",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "username": {
+          "type": "string",
+          "description": "Xtream username (empty string for m3u_url).",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "password": {
+          "type": "string",
+          "description": "Xtream password (empty string for m3u_url).",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "m3uUrl": {
+          "type": "string",
+          "description": "M3U playlist URL (empty string for xtream).",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the playlist was assigned."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the playlist was last updated."
+        }
+      },
+      "required": [
+        "macId",
+        "ownerId",
+        "name",
+        "type",
+        "serverUrl",
+        "username",
+        "password",
+        "m3uUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed administrator role record keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/macDevices/{macId}": {
+      "schema": {
+        "$ref": "#/entities/MacDevice"
+      },
+      "description": "Registered MAC addresses with activePlaylist mirror for direct single-doc MAC player sync; listing and all mutations strictly owner/admin only."
+    },
+    "/macDevices/{macId}/playlists/{playlistId}": {
+      "schema": {
+        "$ref": "#/entities/MacPlaylist"
+      },
+      "description": "IPTV playlists assigned to a specific MAC device; panel-managed with Master Gate ownership checks."
+    },
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Trusted admin UID registry; read-only for the matching UID, client writes forbidden."
+    }
+  }
+}

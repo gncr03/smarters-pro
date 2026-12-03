@@ -1,0 +1,1088 @@
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Link2,
+  LogOut,
+  Monitor,
+  Pencil,
+  Play,
+  Plus,
+  Power,
+  Server,
+  ShieldCheck,
+  Trash2,
+  Tv,
+  Upload,
+  X,
+} from 'lucide-react';
+import React, {useEffect, useState} from 'react';
+import {useSmarters} from '../context/SmartersContext';
+import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
+import {
+  assignPlaylistToMac,
+  deleteMacDeviceWithPlaylists,
+  deleteMacPlaylist,
+  formatMacAddress,
+  isValidMacInput,
+  normalizeMacId,
+  registerOrUpdateMacDevice,
+  setActiveMacPlaylist,
+  setMacDeviceStatus,
+  subscribeToMacPlaylists,
+  subscribeToOwnerMacDevices,
+  updateMacPlaylist,
+  type MacDeviceRecord,
+  type MacPlaylistRecord,
+} from '../services/macService';
+import {SmartersLogo} from './SmartersLogo';
+
+type AssignTab = 'xtream' | 'm3u_url';
+
+export function MacPanelScreen() {
+  const {
+    deviceIdentity,
+    firebaseUser,
+    authReady,
+    activeProfile,
+    setScreen,
+    signInPanel,
+    signOutPanel,
+    connectMacPlaylist,
+    isLoading,
+  } = useSmarters();
+
+  const [devices, setDevices] = useState<MacDeviceRecord[]>([]);
+  const [selectedMacId, setSelectedMacId] = useState<string>(deviceIdentity.macId);
+  const [selectedPlaylists, setSelectedPlaylists] = useState<MacPlaylistRecord[]>([]);
+
+  const [newMacInput, setNewMacInput] = useState(deviceIdentity.macAddress);
+  const [newLabelInput, setNewLabelInput] = useState('Bu Cihaz (Oynatıcı)');
+
+  const [assignTab, setAssignTab] = useState<AssignTab>('xtream');
+  const [plName, setPlName] = useState('');
+  const [plServer, setPlServer] = useState('');
+  const [plUser, setPlUser] = useState('');
+  const [plPass, setPlPass] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [plM3uUrl, setPlM3uUrl] = useState('');
+
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+  const [copiedMac, setCopiedMac] = useState(false);
+
+  const [editingPlaylist, setEditingPlaylist] = useState<MacPlaylistRecord | null>(null);
+  const [editType, setEditType] = useState<AssignTab>('xtream');
+  const [editName, setEditName] = useState('');
+  const [editUser, setEditUser] = useState('');
+  const [editPass, setEditPass] = useState('');
+  const [editServer, setEditServer] = useState('');
+  const [editM3uUrl, setEditM3uUrl] = useState('');
+  const [showEditPass, setShowEditPass] = useState(false);
+
+  useTvBackHandler(() => {
+    if (editingPlaylist) {
+      setEditingPlaylist(null);
+      return true;
+    }
+    return false;
+  }, Boolean(editingPlaylist));
+
+  const showNotice = (type: 'ok' | 'err', text: string) => {
+    setFeedback({type, text});
+  };
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) {
+      setDevices([]);
+      return;
+    }
+    const unsub = subscribeToOwnerMacDevices(
+      firebaseUser.uid,
+      (list) => {
+        setDevices(list);
+        if (list.length > 0 && !list.some((d) => d.macId === selectedMacId)) {
+          const own = list.find((d) => d.macId === deviceIdentity.macId);
+          setSelectedMacId(own ? own.macId : list[0].macId);
+        }
+      },
+      (err) => showNotice('err', `MAC cihazları alınamadı: ${err.message}`)
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser, deviceIdentity.macId, selectedMacId]);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !selectedMacId) {
+      setSelectedPlaylists([]);
+      return;
+    }
+    const unsub = subscribeToMacPlaylists(
+      selectedMacId,
+      firebaseUser.uid,
+      (list) => setSelectedPlaylists(list),
+      () => setSelectedPlaylists([])
+    );
+    return () => unsub();
+  }, [authReady, firebaseUser, selectedMacId]);
+
+  const selectedDevice = devices.find((d) => d.macId === selectedMacId) || null;
+
+  const handleCopyMac = () => {
+    navigator.clipboard?.writeText(deviceIdentity.macAddress).catch(() => {});
+    setCopiedMac(true);
+    setTimeout(() => setCopiedMac(false), 1800);
+  };
+
+  const handleRegisterDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser) return;
+    setFeedback(null);
+    if (!isValidMacInput(newMacInput)) {
+      showNotice('err', 'Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55).');
+      return;
+    }
+    setBusy(true);
+    try {
+      const macId = await registerOrUpdateMacDevice({
+        ownerId: firebaseUser.uid,
+        macAddress: newMacInput,
+        label: newLabelInput,
+      });
+      setSelectedMacId(macId);
+      showNotice('ok', `${formatMacAddress(macId)} MAC adresi panele kaydedildi.`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'MAC adresi kaydedilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickAddCurrentDevice = async () => {
+    if (!firebaseUser) return;
+    setFeedback(null);
+    setBusy(true);
+    try {
+      const macId = await registerOrUpdateMacDevice({
+        ownerId: firebaseUser.uid,
+        macAddress: deviceIdentity.macAddress,
+        label: 'Bu Cihaz (Oynatıcı)',
+      });
+      setSelectedMacId(macId);
+      showNotice('ok', 'Bu cihazın MAC adresi panele eklendi.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Cihaz eklenemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAssignPlaylist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser) return;
+    setFeedback(null);
+
+    const targetMac = selectedDevice?.macAddress || newMacInput || deviceIdentity.macAddress;
+    if (!isValidMacInput(targetMac)) {
+      showNotice('err', 'Önce geçerli bir MAC adresi seçin veya kaydedin.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await assignPlaylistToMac({
+        ownerId: firebaseUser.uid,
+        macAddress: targetMac,
+        deviceLabel: selectedDevice?.label || newLabelInput || 'IPTV Cihazı',
+        playlist: {
+          name: plName.trim() || (assignTab === 'xtream' ? `${plUser} Listesi` : 'M3U Listesi'),
+          type: assignTab,
+          serverUrl: plServer,
+          username: plUser,
+          password: plPass,
+          m3uUrl: plM3uUrl,
+        },
+      });
+      const macId = normalizeMacId(targetMac);
+      setSelectedMacId(macId);
+      setPlName('');
+      setPlServer('');
+      setPlUser('');
+      setPlPass('');
+      setPlM3uUrl('');
+      showNotice(
+        'ok',
+        `${formatMacAddress(macId)} adresine çalma listesi yüklendi ve cihazda otomatik aktif edildi.`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Çalma listesi yüklenemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleActivatePlaylist = async (pl: MacPlaylistRecord) => {
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await setActiveMacPlaylist(pl.macId, {
+        id: pl.id,
+        name: pl.name,
+        type: pl.type,
+        serverUrl: pl.serverUrl,
+        username: pl.username,
+        password: pl.password,
+        m3uUrl: pl.m3uUrl,
+      });
+      showNotice('ok', `"${pl.name}" bu MAC adresinde aktif çalma listesi yapıldı.`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Liste aktifleştirilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditPlaylistModal = (pl: MacPlaylistRecord) => {
+    setFeedback(null);
+    setEditingPlaylist(pl);
+    setEditType(pl.type);
+    setEditName(pl.name);
+    setEditUser(pl.username || '');
+    setEditPass(pl.password || '');
+    setEditServer(pl.serverUrl || '');
+    setEditM3uUrl(pl.m3uUrl || '');
+    setShowEditPass(false);
+  };
+
+  const handleSaveEditPlaylist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlaylist) return;
+    setFeedback(null);
+    setBusy(true);
+    try {
+      const nextName =
+        editName.trim() ||
+        (editType === 'xtream' ? `${editUser.trim()} Listesi` : 'M3U Listesi');
+      await updateMacPlaylist({
+        macId: editingPlaylist.macId,
+        playlistId: editingPlaylist.id,
+        playlist: {
+          name: nextName,
+          type: editType,
+          serverUrl: editServer,
+          username: editUser,
+          password: editPass,
+          m3uUrl: editM3uUrl,
+        },
+      });
+      setEditingPlaylist(null);
+      showNotice(
+        'ok',
+        `"${nextName}" bilgileri güncellendi. Cihaz yeni kullanıcı, şifre ve DNS bilgileriyle otomatik yenilenir.`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Çalma listesi güncellenemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePlaylist = async (macId: string, playlistId: string, name: string) => {
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await deleteMacPlaylist(macId, playlistId);
+      showNotice(
+        'ok',
+        `"${name}" silindi. Bu MAC adresinde açık olan yayın anında kapatıldı.`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Çalma listesi silinemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleDeviceStatus = async (dev: MacDeviceRecord) => {
+    setFeedback(null);
+    setBusy(true);
+    const nextStatus = dev.status === 'active' ? 'suspended' : 'active';
+    try {
+      await setMacDeviceStatus(dev.macId, nextStatus);
+      showNotice(
+        'ok',
+        nextStatus === 'suspended'
+          ? `${dev.macAddress} askıya alındı; cihazdaki aktif yayın kapatıldı.`
+          : `${dev.macAddress} yeniden aktifleştirildi.`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Durum güncellenemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteDevice = async (dev: MacDeviceRecord) => {
+    if (!firebaseUser) return;
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await deleteMacDeviceWithPlaylists(dev.macId, firebaseUser.uid);
+      showNotice('ok', `${dev.macAddress} ve tüm çalma listeleri silindi.`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'MAC cihazı silinemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBack = () => {
+    window.history.replaceState(null, '', '/');
+    setScreen(activeProfile ? 'dashboard' : 'login');
+  };
+
+  const playerUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '/';
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100 flex flex-col">
+      {/* Top Bar */}
+      <header className="h-16 px-4 sm:px-6 border-b border-white/10 bg-black flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Oynatıcıya Dön
+          </button>
+          <SmartersLogo compact />
+          <span className="hidden md:inline-block text-xs font-semibold text-teal-400 tracking-wide uppercase">
+            MAC Yönetim Paneli
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs">
+            <span className="text-slate-400">Bu Cihaz MAC:</span>
+            <span className="font-mono font-bold text-sky-300">{deviceIdentity.macAddress}</span>
+            <button
+              type="button"
+              onClick={handleCopyMac}
+              className="text-slate-400 hover:text-white cursor-pointer"
+              title="MAC Adresini Kopyala"
+            >
+              {copiedMac ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          {firebaseUser && (
+            <button
+              type="button"
+              onClick={() => void signOutPanel()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-500/40 text-xs font-medium text-slate-300 hover:text-rose-200 cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{firebaseUser.email}</span>
+              <span className="sm:hidden">Çıkış</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+        {!authReady ? (
+          <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400 text-sm">
+            <div className="w-8 h-8 rounded-full border-2 border-sky-400/30 border-t-sky-400 animate-spin" />
+            <span>Panel bağlantısı hazırlanıyor...</span>
+          </div>
+        ) : !firebaseUser ? (
+          <div className="max-w-xl mx-auto mt-10 rounded-2xl bg-[#0A0A0A] border border-white/10 p-8 text-center space-y-6 shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-[#006B7D]/20 border border-[#00A8C6]/30 text-teal-400 flex items-center justify-center mx-auto">
+              <ShieldCheck className="w-7 h-7" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl font-bold text-white">
+                MAC Adresi Yönetim Paneli
+              </h1>
+              <p className="text-sm text-slate-400 leading-relaxed">
+                Cihaz MAC adreslerinize uzaktan Xtream veya M3U çalma listesi yüklemek ve
+                listeyi sildiğiniz anda cihazdaki yayını kapatmak için Google hesabınızla
+                giriş yapın.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 flex items-center justify-between gap-3 text-left">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                  Bu Cihazın MAC Adresi
+                </div>
+                <div className="font-mono text-lg font-bold text-sky-300 mt-0.5">
+                  {deviceIdentity.macAddress}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyMac}
+                className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                title="Kopyala"
+              >
+                {copiedMac ? (
+                  <Check className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void signInPanel()}
+              className="w-full py-3 px-6 rounded-xl bg-gradient-to-r from-[#006B7D] to-sky-600 hover:from-[#008299] hover:to-sky-500 text-white font-semibold text-sm shadow-lg transition-all cursor-pointer"
+            >
+              Google ile MAC Panelini Aç
+            </button>
+          </div>
+        ) : (
+          <>
+            {feedback && (
+              <div
+                className={`rounded-xl px-4 py-3 text-sm flex items-center gap-2.5 border ${
+                  feedback.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                }`}
+              >
+                {feedback.type === 'err' ? (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Check className="w-4 h-4 shrink-0" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
+
+            {/* Quick Info Strip */}
+            <div className="rounded-xl bg-[#0A0A0A] border border-white/10 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-2 text-xs">
+                <Monitor className="w-4 h-4 text-teal-400" />
+                <span className="text-slate-400">Aktif Cihaz MAC:</span>
+                <span className="font-mono font-bold text-white">
+                  {deviceIdentity.macAddress}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {!devices.some((d) => d.macId === deviceIdentity.macId) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleQuickAddCurrentDevice()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006B7D] hover:bg-[#008299] text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Bu Cihazı Panele Ekle
+                  </button>
+                )}
+                <a
+                  href={playerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Oynatıcıyı Ayrı Sekmede Aç
+                </a>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* LEFT: MAC Devices List + Add MAC Form */}
+              <div className="lg:col-span-5 space-y-6">
+                <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                      <Tv className="w-4 h-4 text-teal-400" />
+                      Kayıtlı MAC Cihazları ({devices.length})
+                    </h2>
+                  </div>
+
+                  {devices.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 p-5 text-center text-xs text-slate-400">
+                      Henüz kayıtlı MAC adresi yok. Yukarıdan bu cihazı ekleyin veya
+                      aşağıdaki formdan yeni bir MAC adresi tanımlayın.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+                      {devices.map((dev) => {
+                        const isSelected = dev.macId === selectedMacId;
+                        const isCurrent = dev.macId === deviceIdentity.macId;
+                        return (
+                          <div
+                            key={dev.macId}
+                            onClick={() => setSelectedMacId(dev.macId)}
+                            className={`p-3.5 rounded-xl border transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#006B7D]/20 border-[#00A8C6]'
+                                : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-sm font-bold text-white">
+                                    {dev.macAddress}
+                                  </span>
+                                  {isCurrent && (
+                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-300">
+                                      Bu Cihaz
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-400 mt-0.5 truncate">
+                                  {dev.label}
+                                  {dev.activePlaylist
+                                    ? ` · Aktif: ${dev.activePlaylist.name}`
+                                    : ' · Liste yok'}
+                                </div>
+                              </div>
+
+                              <span
+                                className={`text-[11px] font-semibold shrink-0 ${
+                                  dev.status === 'active'
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {dev.status === 'active' ? 'Aktif' : 'Askıda'}
+                              </span>
+                            </div>
+
+                            <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleToggleDeviceStatus(dev);
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                  dev.status === 'active'
+                                    ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300'
+                                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'
+                                }`}
+                              >
+                                <Power className="w-3 h-3" />
+                                {dev.status === 'active' ? 'Yayını Durdur' : 'Aktifleştir'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleDeleteDevice(dev);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Sil
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Register / Add New MAC Address */}
+                <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-5 space-y-4">
+                  <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+                    <Plus className="w-4 h-4 text-sky-400" />
+                    Yeni MAC Adresi Tanımla
+                  </h3>
+                  <form onSubmit={handleRegisterDevice} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        MAC Adresi
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newMacInput}
+                        onChange={(e) => setNewMacInput(e.target.value.toUpperCase())}
+                        placeholder="A4:3B:9F:12:C8:55"
+                        className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Cihaz Etiketi
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={80}
+                        value={newLabelInput}
+                        onChange={(e) => setNewLabelInput(e.target.value)}
+                        placeholder="Salon Android TV"
+                        className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-[#006B7D] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      MAC Adresini Kaydet
+                    </button>
+                  </form>
+                </section>
+              </div>
+
+              {/* RIGHT: Assigned Playlists & Upload Playlist to Selected MAC */}
+              <div className="lg:col-span-7 space-y-6">
+                {/* Active Playlists for Selected MAC */}
+                <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-6 space-y-4">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-white">
+                      Atanan Çalma Listeleri
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Seçili MAC:{' '}
+                      <span className="font-mono font-semibold text-sky-300">
+                        {selectedDevice?.macAddress || formatMacAddress(selectedMacId)}
+                      </span>{' '}
+                      — Yüklenen liste cihazda otomatik açılır, silindiğinde yayın anında kapanır.
+                    </p>
+                  </div>
+
+                  {selectedPlaylists.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 p-6 text-center text-xs text-slate-400">
+                      Bu MAC adresine henüz çalma listesi yüklenmemiş. Aşağıdaki formdan
+                      Xtream Codes veya M3U URL yükleyebilirsiniz.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {selectedPlaylists.map((pl) => {
+                        const isThisDevice = pl.macId === deviceIdentity.macId;
+                        const isActiveOnMac = selectedDevice?.activePlaylist?.id === pl.id;
+
+                        return (
+                          <div
+                            key={pl.id}
+                            className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-semibold text-white truncate">
+                                  {pl.name}
+                                </span>
+                                {isActiveOnMac && (
+                                  <span className="text-[11px] font-semibold text-emerald-400">
+                                    · Cihazda Aktif
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs text-slate-400 mt-0.5 truncate">
+                                {pl.type === 'xtream'
+                                  ? `Xtream Codes · ${pl.username} @ ${pl.serverUrl}`
+                                  : `M3U URL · ${pl.m3uUrl}`}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {!isActiveOnMac && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleActivatePlaylist(pl)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-[#006B7D] text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                >
+                                  Aktif Yap
+                                </button>
+                              )}
+                              {isThisDevice && selectedDevice?.status !== 'suspended' && (
+                                <button
+                                  type="button"
+                                  disabled={isLoading || busy}
+                                  onClick={() => void connectMacPlaylist(pl, pl.macId)}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#006B7D] hover:bg-[#008299] text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                  Oynatıcıda Aç
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openEditPlaylistModal(pl)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Değiştir
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleDeletePlaylist(pl.macId, pl.id, pl.name)
+                                }
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Sil (Yayını Kapat)
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Upload New Playlist to MAC */}
+                <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Upload className="w-4 h-4 text-sky-400" />
+                      <h2 className="font-display text-base font-bold text-white">
+                        MAC Adresine Çalma Listesi Yükle
+                      </h2>
+                    </div>
+
+                    <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800 self-start">
+                      <button
+                        type="button"
+                        onClick={() => setAssignTab('xtream')}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                          assignTab === 'xtream'
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Xtream Codes API
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAssignTab('m3u_url')}
+                        className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                          assignTab === 'm3u_url'
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        M3U URL
+                      </button>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleAssignPlaylist} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Çalma Listesi Adı
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={100}
+                        value={plName}
+                        onChange={(e) => setPlName(e.target.value)}
+                        placeholder="Örn: Salon TV VIP Liste"
+                        className="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+
+                    {assignTab === 'xtream' ? (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                              Kullanıcı Adı
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              maxLength={120}
+                              value={plUser}
+                              onChange={(e) => setPlUser(e.target.value)}
+                              placeholder="kullanici"
+                              className="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                              Şifre
+                            </label>
+                            <div className="relative">
+                              <input
+                                type={showPass ? 'text' : 'password'}
+                                required
+                                maxLength={120}
+                                value={plPass}
+                                onChange={(e) => setPlPass(e.target.value)}
+                                placeholder="••••••••"
+                                className="w-full px-4 py-2.5 pr-10 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowPass((s) => !s)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                {showPass ? (
+                                  <EyeOff className="w-4 h-4" />
+                                ) : (
+                                  <Eye className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                            Sunucu URL
+                          </label>
+                          <div className="relative">
+                            <Server className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              required
+                              maxLength={500}
+                              value={plServer}
+                              onChange={(e) => setPlServer(e.target.value)}
+                              placeholder="http://sunucu.com:8080"
+                              className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                          M3U Playlist URL
+                        </label>
+                        <div className="relative">
+                          <Link2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="url"
+                            required
+                            maxLength={1000}
+                            value={plM3uUrl}
+                            onChange={(e) => setPlM3uUrl(e.target.value)}
+                            placeholder="http://sunucu.com/get.php?username=...&type=m3u_plus"
+                            className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full py-3 px-6 rounded-xl bg-gradient-to-r from-[#006B7D] to-sky-600 hover:from-[#008299] hover:to-sky-500 text-white font-semibold text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      {busy
+                        ? 'Yükleniyor...'
+                        : `${selectedDevice?.macAddress || formatMacAddress(selectedMacId)} Adresine Yükle`}
+                    </button>
+                  </form>
+                </section>
+              </div>
+            </div>
+          </>
+        )}
+      </main>
+
+      {/* Edit Assigned Playlist Modal */}
+      {editingPlaylist && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !busy && setEditingPlaylist(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-[#0A0A0A] border border-white/15 shadow-2xl p-6 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                  <Pencil className="w-4 h-4 text-amber-400" />
+                  Çalma Listesini Değiştir
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  MAC:{' '}
+                  <span className="font-mono text-sky-300">
+                    {formatMacAddress(editingPlaylist.macId)}
+                  </span>{' '}
+                  — Kullanıcı adı, şifre ve DNS adresini güncelleyebilirsiniz.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setEditingPlaylist(null)}
+                aria-label="Kapat"
+                className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800 w-fit">
+              <button
+                type="button"
+                onClick={() => setEditType('xtream')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  editType === 'xtream'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Xtream Codes API
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditType('m3u_url')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  editType === 'm3u_url'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                M3U URL
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditPlaylist} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Çalma Listesi Adı
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Örn: Salon TV VIP Liste"
+                  className="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              {editType === 'xtream' ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Kullanıcı Adı
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={120}
+                        value={editUser}
+                        onChange={(e) => setEditUser(e.target.value)}
+                        placeholder="kullanici"
+                        className="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Şifre
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showEditPass ? 'text' : 'password'}
+                          required
+                          maxLength={120}
+                          value={editPass}
+                          onChange={(e) => setEditPass(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full px-4 py-2.5 pr-10 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowEditPass((s) => !s)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          {showEditPass ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Sunucu / DNS Adresi
+                    </label>
+                    <div className="relative">
+                      <Server className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        maxLength={500}
+                        value={editServer}
+                        onChange={(e) => setEditServer(e.target.value)}
+                        placeholder="http://sunucu.com:8080"
+                        className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                    M3U Playlist URL
+                  </label>
+                  <div className="relative">
+                    <Link2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="url"
+                      required
+                      maxLength={1000}
+                      value={editM3uUrl}
+                      onChange={(e) => setEditM3uUrl(e.target.value)}
+                      placeholder="http://sunucu.com/get.php?username=...&type=m3u_plus"
+                      className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEditingPlaylist(null)}
+                  className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-5 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

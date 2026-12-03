@@ -1,0 +1,666 @@
+import {spawn} from 'node:child_process';
+import dns from 'node:dns/promises';
+import net from 'node:net';
+import path from 'node:path';
+import {Readable} from 'node:stream';
+import {fileURLToPath} from 'node:url';
+import express from 'express';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Cache validated hostnames for 5 minutes to keep Live TV segment zapping instant
+const dnsValidationCache = new Map<string, {valid: boolean; expiresAt: number}>();
+const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+// Track active upstream connections per channelKey so switching channels instantly frees 1-connection IPTV slots
+const activeChannelAborters = new Map<string, Set<() => void>>();
+
+function registerChannelConnection(
+  channelKey: string,
+  abortFn: () => void
+): {unregister: () => void; preempted: boolean} {
+  let preempted = false;
+  // Preempt any OTHER channelKey's active upstream connections immediately
+  for (const [existingKey, aborters] of activeChannelAborters.entries()) {
+    if (existingKey !== channelKey) {
+      for (const fn of aborters) {
+        preempted = true;
+        try {
+          fn();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      activeChannelAborters.delete(existingKey);
+    }
+  }
+
+  let set = activeChannelAborters.get(channelKey);
+  if (!set) {
+    set = new Set();
+    activeChannelAborters.set(channelKey, set);
+  }
+  set.add(abortFn);
+
+  const unregister = () => {
+    const current = activeChannelAborters.get(channelKey);
+    if (current) {
+      current.delete(abortFn);
+      if (current.size === 0) {
+        activeChannelAborters.delete(channelKey);
+      }
+    }
+  };
+
+  return {unregister, preempted};
+}
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('Client disconnected.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('Client disconnected.'));
+    };
+    signal.addEventListener('abort', onAbort, {once: true});
+  });
+}
+
+function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4) return true;
+    const [a, b] = parts;
+    if (a === 0) return true;
+    if (a === 10) return true;
+    if (a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const normalized = ip.toLowerCase();
+    if (normalized === '::1' || normalized === '::') return true;
+    if (normalized.startsWith('::ffff:')) {
+      return isPrivateIp(normalized.slice(7));
+    }
+    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+    if (
+      normalized.startsWith('fe8') ||
+      normalized.startsWith('fe9') ||
+      normalized.startsWith('fea') ||
+      normalized.startsWith('feb')
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function validateExternalUrl(rawUrl: string): Promise<URL> {
+  const trimmed = rawUrl.trim();
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  const parsed = new URL(withScheme);
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only HTTP and HTTPS protocols are permitted.');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    throw new Error('Local or internal hostnames are not permitted.');
+  }
+
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) {
+      throw new Error('Private or loopback IP addresses are not permitted.');
+    }
+    return parsed;
+  }
+
+  const cached = dnsValidationCache.get(host);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    if (!cached.valid) {
+      throw new Error('Resolved IP address is private or loopback.');
+    }
+    return parsed;
+  }
+
+  const records = await dns.lookup(host, {all: true});
+  if (!records || records.length === 0) {
+    throw new Error('Could not resolve hostname.');
+  }
+  for (const record of records) {
+    if (isPrivateIp(record.address)) {
+      dnsValidationCache.set(host, {valid: false, expiresAt: now + DNS_CACHE_TTL_MS});
+      throw new Error('Resolved IP address is private or loopback.');
+    }
+  }
+
+  dnsValidationCache.set(host, {valid: true, expiresAt: now + DNS_CACHE_TTL_MS});
+  return parsed;
+}
+
+async function fetchWithSafeRedirects(
+  targetUrl: string,
+  init: RequestInit & {timeoutMs?: number; externalSignal?: AbortSignal} = {},
+  maxRedirects = 8
+): Promise<{response: Response; finalUrl: string}> {
+  let currentUrl = targetUrl;
+  const timeoutMs = init.timeoutMs ?? 15000;
+
+  for (let i = 0; i <= maxRedirects; i++) {
+    const validated = await validateExternalUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    const onExternalAbort = () => controller.abort();
+    if (init.externalSignal) {
+      if (init.externalSignal.aborted) {
+        clearTimeout(timer);
+        throw new Error('Client disconnected.');
+      }
+      init.externalSignal.addEventListener('abort', onExternalAbort, {once: true});
+    }
+
+    try {
+      const response = await fetch(validated.toString(), {
+        method: init.method || 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'IPTVSmartersPro/4.0',
+          Accept: '*/*',
+          Connection: 'keep-alive',
+          ...(init.headers || {}),
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (response.body) {
+          response.body.cancel().catch(() => {});
+        }
+        if (!location) {
+          return {response, finalUrl: validated.toString()};
+        }
+        currentUrl = new URL(location, validated).toString();
+        continue;
+      }
+
+      return {response, finalUrl: validated.toString()};
+    } finally {
+      clearTimeout(timer);
+      if (init.externalSignal) {
+        init.externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  }
+
+  throw new Error('Too many redirects.');
+}
+
+async function resolveFinalSafeUrl(targetUrl: string, maxRedirects = 8): Promise<string> {
+  let currentUrl = targetUrl;
+  for (let i = 0; i <= maxRedirects; i++) {
+    const validated = await validateExternalUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(validated.toString(), {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'IPTVSmartersPro/4.0',
+        },
+      });
+      if (response.body) {
+        response.body.cancel().catch(() => {});
+      }
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) return validated.toString();
+        currentUrl = new URL(location, validated).toString();
+        continue;
+      }
+      return validated.toString();
+    } catch {
+      return validated.toString();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('Too many redirects.');
+}
+
+function inferMediaContentType(upstreamType: string, finalUrl: string): string {
+  const lowerType = (upstreamType || '').toLowerCase();
+  const cleanPath = finalUrl.split('?')[0].toLowerCase();
+
+  const isGeneric =
+    !lowerType ||
+    lowerType.includes('octet-stream') ||
+    lowerType.includes('force-download') ||
+    lowerType === 'text/plain';
+
+  if (!isGeneric) {
+    if (lowerType.includes('x-matroska')) return 'video/webm';
+    return upstreamType;
+  }
+
+  if (cleanPath.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl; charset=utf-8';
+  if (cleanPath.endsWith('.ts') || cleanPath.endsWith('.m2ts')) return 'video/mp2t';
+  if (cleanPath.endsWith('.mp4') || cleanPath.endsWith('.m4v')) return 'video/mp4';
+  if (cleanPath.endsWith('.mkv')) return 'video/webm';
+  if (cleanPath.endsWith('.webm')) return 'video/webm';
+  if (cleanPath.endsWith('.mov')) return 'video/mp4';
+
+  return upstreamType || 'video/mp4';
+}
+
+function rewriteM3u8Manifest(manifestText: string, baseUrl: string, channelKey?: string): string {
+  const ckSuffix = channelKey ? `&ck=${encodeURIComponent(channelKey)}` : '';
+  const resolveAndProxy = (uri: string) => {
+    try {
+      const absolute = new URL(uri, baseUrl).toString();
+      return `/api/stream?url=${encodeURIComponent(absolute)}${ckSuffix}`;
+    } catch {
+      return uri;
+    }
+  };
+
+  return manifestText
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith('#')) {
+        return line.replace(/URI="([^"]+)"/g, (_match, uri: string) => {
+          return `URI="${resolveAndProxy(uri)}"`;
+        });
+      }
+      return resolveAndProxy(trimmed);
+    })
+    .join('\n');
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({limit: '2mb'}));
+
+  app.post('/api/xtream', async (req, res) => {
+    try {
+      const {serverUrl, username, password, action, extraParams} = req.body ?? {};
+      if (typeof serverUrl !== 'string' || typeof username !== 'string' || typeof password !== 'string') {
+        res.status(400).json({error: 'Sunucu adresi, kullanıcı adı ve şifre gereklidir.'});
+        return;
+      }
+
+      const cleanBase = serverUrl.trim().replace(/\/+$/, '');
+      const baseValidated = await validateExternalUrl(cleanBase);
+      const endpoint = new URL(`${baseValidated.origin}${baseValidated.pathname.replace(/\/+$/, '')}/player_api.php`);
+      endpoint.searchParams.set('username', username);
+      endpoint.searchParams.set('password', password);
+      if (typeof action === 'string' && action.trim()) {
+        endpoint.searchParams.set('action', action.trim());
+      }
+      if (extraParams && typeof extraParams === 'object') {
+        for (const [k, v] of Object.entries(extraParams)) {
+          if (typeof v === 'string' || typeof v === 'number') {
+            endpoint.searchParams.set(k, String(v));
+          }
+        }
+      }
+
+      const {response} = await fetchWithSafeRedirects(endpoint.toString(), {timeoutMs: 18000});
+      if (!response.ok) {
+        res.status(response.status).json({error: `Sunucu yanıt hatası: HTTP ${response.status}`});
+        return;
+      }
+      const data = await response.json();
+      res.json(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Xtream sunucusuna bağlanılamadı.';
+      res.status(400).json({error: message});
+    }
+  });
+
+  app.post('/api/m3u', async (req, res) => {
+    try {
+      const {url} = req.body ?? {};
+      if (typeof url !== 'string' || !url.trim()) {
+        res.status(400).json({error: 'Geçerli bir M3U URL adresi giriniz.'});
+        return;
+      }
+
+      const {response} = await fetchWithSafeRedirects(url, {timeoutMs: 20000});
+      if (!response.ok) {
+        res.status(response.status).json({error: `M3U listesi indirilemedi: HTTP ${response.status}`});
+        return;
+      }
+
+      const contentLength = Number(response.headers.get('content-length') || 0);
+      if (contentLength > 25 * 1024 * 1024) {
+        res.status(413).json({error: 'M3U dosyası 25 MB sınırını aşıyor.'});
+        return;
+      }
+
+      const text = await response.text();
+      if (text.length > 25 * 1024 * 1024) {
+        res.status(413).json({error: 'M3U dosyası 25 MB sınırını aşıyor.'});
+        return;
+      }
+
+      res.json({content: text});
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'M3U listesi alınamadı.';
+      res.status(400).json({error: message});
+    }
+  });
+
+  // Low-latency stream proxy with instant channel preemption and TCP_NODELAY flushing
+  const handleStreamProxy = async (req: express.Request, res: express.Response) => {
+    const rawUrl = req.query.url;
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      res.status(400).json({error: 'Eksik akış URL parametresi.'});
+      return;
+    }
+
+    const channelKey = typeof req.query.ck === 'string' && req.query.ck.trim() ? req.query.ck.trim() : undefined;
+    const upstreamAbort = new AbortController();
+    let activeNodeStream: Readable | null = null;
+
+    const cleanupConnection = () => {
+      upstreamAbort.abort();
+      if (activeNodeStream) {
+        activeNodeStream.destroy();
+        activeNodeStream = null;
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    };
+
+    const registration = channelKey
+      ? registerChannelConnection(channelKey, cleanupConnection)
+      : {unregister: () => {}, preempted: false};
+    const {unregister, preempted} = registration;
+
+    res.on('close', () => {
+      unregister();
+      if (!res.writableEnded) {
+        upstreamAbort.abort();
+        if (activeNodeStream) {
+          activeNodeStream.destroy();
+          activeNodeStream = null;
+        }
+      }
+    });
+
+    try {
+      const forwardHeaders: Record<string, string> = {};
+      if (typeof req.headers.range === 'string') {
+        forwardHeaders['Range'] = req.headers.range;
+      }
+
+      const fetchOpts = {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: forwardHeaders,
+        timeoutMs: 18000,
+        externalSignal: upstreamAbort.signal,
+      };
+
+      let {response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts);
+
+      // Strict 1-connection IPTV panels can need ~150-250ms to release the previous channel slot
+      if (
+        preempted &&
+        (response.status === 403 || response.status === 429 || response.status === 503) &&
+        !upstreamAbort.signal.aborted
+      ) {
+        if (response.body) {
+          response.body.cancel().catch(() => {});
+        }
+        await abortableDelay(250, upstreamAbort.signal);
+        ({response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts));
+      }
+
+      const rawContentType = response.headers.get('content-type') || '';
+      const lowerUrl = finalUrl.split('?')[0].toLowerCase();
+      const isPlaylist =
+        rawContentType.toLowerCase().includes('mpegurl') ||
+        rawContentType.toLowerCase().includes('m3u8') ||
+        lowerUrl.endsWith('.m3u8');
+
+      if (isPlaylist && response.ok && req.method !== 'HEAD') {
+        const text = await response.text();
+        const rewritten = rewriteM3u8Manifest(text, finalUrl, channelKey);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.status(200).send(rewritten);
+        unregister();
+        return;
+      }
+
+      res.status(response.status);
+      const resolvedContentType = inferMediaContentType(rawContentType, finalUrl);
+      res.setHeader('Content-Type', resolvedContentType);
+      res.setHeader('Cache-Control', 'no-store');
+
+      const copyHeaders = ['content-length', 'content-range', 'accept-ranges'];
+      for (const h of copyHeaders) {
+        const val = response.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (!response.headers.get('accept-ranges') && !isPlaylist) {
+        res.setHeader('Accept-Ranges', 'bytes');
+      }
+
+      // Disable Nagle's algorithm and flush headers immediately for sub-second progressive start
+      res.socket?.setNoDelay(true);
+      res.flushHeaders();
+
+      if (req.method === 'HEAD' || !response.body) {
+        res.end();
+        unregister();
+        return;
+      }
+
+      const nodeStream = Readable.fromWeb(
+        response.body as unknown as import('node:stream/web').ReadableStream
+      );
+      activeNodeStream = nodeStream;
+
+      nodeStream.on('end', () => {
+        unregister();
+      });
+
+      nodeStream.on('error', () => {
+        unregister();
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+
+      nodeStream.pipe(res);
+    } catch (err) {
+      unregister();
+      if (upstreamAbort.signal.aborted) {
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Akış proxy hatası.';
+      if (!res.headersSent) {
+        res.status(502).json({error: message});
+      }
+    }
+  };
+
+  app.get('/api/stream', handleStreamProxy);
+  app.head('/api/stream', handleStreamProxy);
+
+  // Fast VOD / MKV / AC3 / HEVC remuxer & transcoder with low-latency ffmpeg probing
+  app.get('/api/transcode', async (req, res) => {
+    const rawUrl = req.query.url;
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      res.status(400).json({error: 'Eksik akış URL parametresi.'});
+      return;
+    }
+
+    const channelKey = typeof req.query.ck === 'string' && req.query.ck.trim() ? req.query.ck.trim() : undefined;
+    const mode = req.query.mode === 'transcode' ? 'transcode' : 'remux';
+    const rawStart = Number(req.query.start || 0);
+    const startSec = Number.isFinite(rawStart) && rawStart > 0 && rawStart <= 43200 ? Math.floor(rawStart) : 0;
+
+    try {
+      const finalUrl = await resolveFinalSafeUrl(rawUrl);
+
+      const args: string[] = [
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-fflags', '+genpts+nobuffer',
+        '-probesize', '131072',
+        '-analyzeduration', '300000',
+        '-user_agent', 'IPTVSmartersPro/4.0',
+        '-reconnect', '1',
+        '-reconnect_streamed', '1',
+        '-reconnect_delay_max', '2',
+      ];
+
+      if (startSec > 0) {
+        args.push('-ss', String(startSec));
+      }
+
+      args.push('-i', finalUrl);
+
+      if (mode === 'remux') {
+        args.push(
+          '-map', '0:v:0',
+          '-map', '0:a:0?',
+          '-c:v', 'copy',
+          '-c:a', 'aac',
+          '-ac', '2',
+          '-b:a', '160k'
+        );
+      } else {
+        args.push(
+          '-map', '0:v:0',
+          '-map', '0:a:0?',
+          '-c:v', 'libx264',
+          '-preset', 'ultrafast',
+          '-tune', 'zerolatency',
+          '-crf', '24',
+          '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac',
+          '-ac', '2',
+          '-b:a', '128k'
+        );
+      }
+
+      args.push(
+        '-f', 'mp4',
+        '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+        'pipe:1'
+      );
+
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Cache-Control', 'no-store');
+      res.socket?.setNoDelay(true);
+      res.flushHeaders();
+
+      const ff = spawn('/usr/bin/ffmpeg', args, {
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      const killFfmpeg = () => {
+        if (!ff.killed) {
+          ff.kill('SIGKILL');
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+      };
+
+      const {unregister} = channelKey
+        ? registerChannelConnection(channelKey, killFfmpeg)
+        : {unregister: () => {}};
+
+      res.on('close', () => {
+        unregister();
+        if (!ff.killed) ff.kill('SIGKILL');
+      });
+
+      ff.on('exit', () => {
+        unregister();
+      });
+
+      ff.on('error', () => {
+        unregister();
+        if (!res.headersSent) {
+          res.status(502).json({error: 'Video dönüştürme başlatılamadı.'});
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+
+      ff.stdout.pipe(res);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Video akışı hazırlanamadı.';
+      if (!res.headersSent) {
+        res.status(502).json({error: message});
+      }
+    }
+  });
+
+  if (!IS_PROD) {
+    const {createServer: createViteServer} = await import('vite');
+    const vite = await createViteServer({
+      server: {middlewareMode: true},
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Smarters Pro server listening on http://0.0.0.0:${PORT}`);
+  });
+  // Disable Node's default 5-minute request timeout so continuous live .ts streams and long movies never drop
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 65000;
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

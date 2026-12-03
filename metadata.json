@@ -1,0 +1,6 @@
+{
+  "name": "Smarters Pro",
+  "description": "IPTV Smarters Pro — Canlı TV, Film, Dizi, EPG Rehberi ve Çoklu Ekran medya oynatıcı.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

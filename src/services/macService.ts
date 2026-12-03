@@ -1,0 +1,512 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type Timestamp,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {db, handleFirestoreError, OperationType} from './firebase';
+
+const STORAGE_DEVICE_MAC = 'smarters_device_mac_v1';
+
+export interface DeviceIdentity {
+  macId: string; // 12 uppercase hex chars, e.g. 02A43B9F12C8
+  macAddress: string; // AA:BB:CC:DD:EE:FF
+}
+
+export interface ActiveMacPlaylistSnapshot {
+  id: string;
+  name: string;
+  type: 'xtream' | 'm3u_url';
+  serverUrl: string;
+  username: string;
+  password: string;
+  m3uUrl: string;
+}
+
+export interface MacDeviceRecord {
+  macId: string;
+  macAddress: string;
+  label: string;
+  status: 'active' | 'suspended';
+  ownerId: string;
+  activePlaylist: ActiveMacPlaylistSnapshot | null;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface MacPlaylistRecord {
+  id: string;
+  macId: string;
+  ownerId: string;
+  name: string;
+  type: 'xtream' | 'm3u_url';
+  serverUrl: string;
+  username: string;
+  password: string;
+  m3uUrl: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface AssignMacPlaylistInput {
+  name: string;
+  type: 'xtream' | 'm3u_url';
+  serverUrl?: string;
+  username?: string;
+  password?: string;
+  m3uUrl?: string;
+}
+
+const HEX_CHARS = '0123456789ABCDEF';
+const MAC_ID_REGEX = /^[0-9A-F]{12}$/;
+
+function randomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return bytes;
+}
+
+export function normalizeMacId(raw: string): string {
+  return raw.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12);
+}
+
+export function formatMacAddress(raw: string): string {
+  const hex = normalizeMacId(raw);
+  if (hex.length !== 12) return raw.trim().toUpperCase();
+  return hex.match(/.{1,2}/g)!.join(':');
+}
+
+export function isValidMacInput(raw: string): boolean {
+  return MAC_ID_REGEX.test(normalizeMacId(raw));
+}
+
+function generateMacAddress(): string {
+  const bytes = randomBytes(6);
+  // Locally administered unicast MAC (bit 1 set, bit 0 clear)
+  bytes[0] = (bytes[0] & 0xfe) | 0x02;
+  return Array.from(bytes)
+    .map((b) => HEX_CHARS[(b >> 4) & 0x0f] + HEX_CHARS[b & 0x0f])
+    .join(':');
+}
+
+export function getOrCreateDeviceIdentity(): DeviceIdentity {
+  let macAddress = localStorage.getItem(STORAGE_DEVICE_MAC) || '';
+  if (!isValidMacInput(macAddress)) {
+    macAddress = generateMacAddress();
+    localStorage.setItem(STORAGE_DEVICE_MAC, macAddress);
+  } else {
+    macAddress = formatMacAddress(macAddress);
+    localStorage.setItem(STORAGE_DEVICE_MAC, macAddress);
+  }
+
+  return {
+    macId: normalizeMacId(macAddress),
+    macAddress,
+  };
+}
+
+function parseActivePlaylist(raw: unknown): ActiveMacPlaylistSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== 'string' || !obj.id) return null;
+  return {
+    id: obj.id,
+    name: String(obj.name || 'MAC Listesi'),
+    type: obj.type === 'm3u_url' ? 'm3u_url' : 'xtream',
+    serverUrl: String(obj.serverUrl || ''),
+    username: String(obj.username || ''),
+    password: String(obj.password || ''),
+    m3uUrl: String(obj.m3uUrl || ''),
+  };
+}
+
+export async function registerOrUpdateMacDevice(params: {
+  ownerId: string;
+  macAddress: string;
+  label: string;
+}): Promise<string> {
+  const macId = normalizeMacId(params.macAddress);
+  if (!MAC_ID_REGEX.test(macId)) {
+    throw new Error('Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55).');
+  }
+  const formattedMac = formatMacAddress(macId);
+  const cleanLabel = (params.label.trim() || `Cihaz ${macId.slice(-4)}`).slice(0, 80);
+
+  const docPath = `macDevices/${macId}`;
+  const ref = doc(db, 'macDevices', macId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existingData = snap.data();
+      await updateDoc(ref, {
+        label: cleanLabel,
+        status: 'active',
+        activePlaylist: parseActivePlaylist(existingData.activePlaylist),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        macAddress: formattedMac,
+        label: cleanLabel,
+        status: 'active',
+        ownerId: params.ownerId,
+        activePlaylist: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return macId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function setMacDeviceStatus(
+  macId: string,
+  status: 'active' | 'suspended'
+): Promise<void> {
+  const cleanMacId = normalizeMacId(macId);
+  const docPath = `macDevices/${cleanMacId}`;
+  const ref = doc(db, 'macDevices', cleanMacId);
+  try {
+    const snap = await getDoc(ref);
+    const existingActive = snap.exists() ? parseActivePlaylist(snap.data().activePlaylist) : null;
+    await updateDoc(ref, {
+      status,
+      activePlaylist: existingActive,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export async function setActiveMacPlaylist(
+  macId: string,
+  playlist: ActiveMacPlaylistSnapshot | null
+): Promise<void> {
+  const cleanMacId = normalizeMacId(macId);
+  const docPath = `macDevices/${cleanMacId}`;
+  try {
+    await updateDoc(doc(db, 'macDevices', cleanMacId), {
+      activePlaylist: playlist,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export async function assignPlaylistToMac(params: {
+  ownerId: string;
+  macAddress: string;
+  deviceLabel?: string;
+  playlist: AssignMacPlaylistInput;
+}): Promise<string> {
+  const macId = await registerOrUpdateMacDevice({
+    ownerId: params.ownerId,
+    macAddress: params.macAddress,
+    label: params.deviceLabel || `Cihaz ${normalizeMacId(params.macAddress).slice(-4)}`,
+  });
+
+  const cleanName = params.playlist.name.trim().slice(0, 100);
+  if (!cleanName) {
+    throw new Error('Çalma listesi adı gereklidir.');
+  }
+
+  const isXtream = params.playlist.type === 'xtream';
+  const serverUrl = isXtream ? (params.playlist.serverUrl || '').trim().slice(0, 500) : '';
+  const username = isXtream ? (params.playlist.username || '').trim().slice(0, 120) : '';
+  const password = isXtream ? (params.playlist.password || '').trim().slice(0, 120) : '';
+  const m3uUrl = !isXtream ? (params.playlist.m3uUrl || '').trim().slice(0, 1000) : '';
+
+  if (isXtream && (!serverUrl || !username)) {
+    throw new Error('Xtream için sunucu adresi ve kullanıcı adı gereklidir.');
+  }
+  if (!isXtream && !m3uUrl) {
+    throw new Error('M3U URL adresi gereklidir.');
+  }
+
+  const playlistId = `pl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const docPath = `macDevices/${macId}/playlists/${playlistId}`;
+
+  const snapshotPayload: ActiveMacPlaylistSnapshot = {
+    id: playlistId,
+    name: cleanName,
+    type: params.playlist.type,
+    serverUrl,
+    username,
+    password,
+    m3uUrl,
+  };
+
+  try {
+    await setDoc(doc(db, 'macDevices', macId, 'playlists', playlistId), {
+      macId,
+      ownerId: params.ownerId,
+      name: cleanName,
+      type: params.playlist.type,
+      serverUrl,
+      username,
+      password,
+      m3uUrl,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // Mirror to parent MacDevice so player auto-loads immediately without needing panel login
+    await updateDoc(doc(db, 'macDevices', macId), {
+      status: 'active',
+      activePlaylist: snapshotPayload,
+      updatedAt: serverTimestamp(),
+    });
+
+    return playlistId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function updateMacPlaylist(params: {
+  macId: string;
+  playlistId: string;
+  playlist: AssignMacPlaylistInput;
+}): Promise<void> {
+  const cleanMacId = normalizeMacId(params.macId);
+  if (!MAC_ID_REGEX.test(cleanMacId)) {
+    throw new Error('Geçerli bir MAC adresi bulunamadı.');
+  }
+
+  const cleanName = params.playlist.name.trim().slice(0, 100);
+  if (!cleanName) {
+    throw new Error('Çalma listesi adı gereklidir.');
+  }
+
+  const isXtream = params.playlist.type === 'xtream';
+  const serverUrl = isXtream ? (params.playlist.serverUrl || '').trim().slice(0, 500) : '';
+  const username = isXtream ? (params.playlist.username || '').trim().slice(0, 120) : '';
+  const password = isXtream ? (params.playlist.password || '').trim().slice(0, 120) : '';
+  const m3uUrl = !isXtream ? (params.playlist.m3uUrl || '').trim().slice(0, 1000) : '';
+
+  if (isXtream && (!serverUrl || !username)) {
+    throw new Error('Xtream için sunucu/DNS adresi ve kullanıcı adı gereklidir.');
+  }
+  if (!isXtream && !m3uUrl) {
+    throw new Error('M3U URL adresi gereklidir.');
+  }
+
+  const docPath = `macDevices/${cleanMacId}/playlists/${params.playlistId}`;
+  const playlistRef = doc(db, 'macDevices', cleanMacId, 'playlists', params.playlistId);
+
+  const snapshotPayload: ActiveMacPlaylistSnapshot = {
+    id: params.playlistId,
+    name: cleanName,
+    type: params.playlist.type,
+    serverUrl,
+    username,
+    password,
+    m3uUrl,
+  };
+
+  try {
+    await updateDoc(playlistRef, {
+      name: cleanName,
+      type: params.playlist.type,
+      serverUrl,
+      username,
+      password,
+      m3uUrl,
+      updatedAt: serverTimestamp(),
+    });
+
+    // Keep parent MacDevice activePlaylist in sync so the player picks up updated credentials immediately
+    const deviceRef = doc(db, 'macDevices', cleanMacId);
+    const deviceSnap = await getDoc(deviceRef);
+    if (deviceSnap.exists()) {
+      const currentActive = parseActivePlaylist(deviceSnap.data().activePlaylist);
+      if (currentActive && currentActive.id === params.playlistId) {
+        await updateDoc(deviceRef, {
+          activePlaylist: snapshotPayload,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
+  }
+}
+
+export async function deleteMacPlaylist(macId: string, playlistId: string): Promise<void> {
+  const cleanMacId = normalizeMacId(macId);
+  const docPath = `macDevices/${cleanMacId}/playlists/${playlistId}`;
+  try {
+    await deleteDoc(doc(db, 'macDevices', cleanMacId, 'playlists', playlistId));
+
+    // If the deleted playlist was active on this MAC, clear activePlaylist immediately so player stops stream!
+    const deviceRef = doc(db, 'macDevices', cleanMacId);
+    const deviceSnap = await getDoc(deviceRef);
+    if (deviceSnap.exists()) {
+      const currentActive = parseActivePlaylist(deviceSnap.data().activePlaylist);
+      if (!currentActive || currentActive.id === playlistId) {
+        await updateDoc(deviceRef, {
+          activePlaylist: null,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function deleteMacDeviceWithPlaylists(
+  macId: string,
+  ownerId: string
+): Promise<void> {
+  const cleanMacId = normalizeMacId(macId);
+  const playlistsPath = `macDevices/${cleanMacId}/playlists`;
+  try {
+    const q = query(
+      collection(db, 'macDevices', cleanMacId, 'playlists'),
+      where('ownerId', '==', ownerId)
+    );
+    const snap = await getDocs(q);
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    await deleteDoc(doc(db, 'macDevices', cleanMacId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, playlistsPath);
+  }
+}
+
+export function subscribeToOwnerMacDevices(
+  ownerId: string,
+  onData: (devices: MacDeviceRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'macDevices';
+  const q = query(collection(db, 'macDevices'), where('ownerId', '==', ownerId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: MacDeviceRecord[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          macId: d.id,
+          macAddress: String(data.macAddress || formatMacAddress(d.id)),
+          label: String(data.label || d.id),
+          status: data.status === 'suspended' ? 'suspended' : 'active',
+          ownerId: String(data.ownerId || ''),
+          activePlaylist: parseActivePlaylist(data.activePlaylist),
+          createdAt: data.createdAt as Timestamp | undefined,
+          updatedAt: data.updatedAt as Timestamp | undefined,
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch {
+        // Logged via handleFirestoreError
+      }
+    }
+  );
+}
+
+export function subscribeToMacDevice(
+  macId: string,
+  onData: (device: MacDeviceRecord | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const cleanMacId = normalizeMacId(macId);
+  const path = `macDevices/${cleanMacId}`;
+  return onSnapshot(
+    doc(db, 'macDevices', cleanMacId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data();
+      onData({
+        macId: snap.id,
+        macAddress: String(data.macAddress || formatMacAddress(snap.id)),
+        label: String(data.label || snap.id),
+        status: data.status === 'suspended' ? 'suspended' : 'active',
+        ownerId: String(data.ownerId || ''),
+        activePlaylist: parseActivePlaylist(data.activePlaylist),
+        createdAt: data.createdAt as Timestamp | undefined,
+        updatedAt: data.updatedAt as Timestamp | undefined,
+      });
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch {
+        // Logged via handleFirestoreError
+      }
+    }
+  );
+}
+
+export function subscribeToMacPlaylists(
+  macId: string,
+  ownerId: string,
+  onData: (playlists: MacPlaylistRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const cleanMacId = normalizeMacId(macId);
+  const path = `macDevices/${cleanMacId}/playlists`;
+  const q = query(
+    collection(db, 'macDevices', cleanMacId, 'playlists'),
+    where('ownerId', '==', ownerId)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: MacPlaylistRecord[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          macId: String(data.macId || cleanMacId),
+          ownerId: String(data.ownerId || ''),
+          name: String(data.name || 'MAC Listesi'),
+          type: data.type === 'm3u_url' ? 'm3u_url' : 'xtream',
+          serverUrl: String(data.serverUrl || ''),
+          username: String(data.username || ''),
+          password: String(data.password || ''),
+          m3uUrl: String(data.m3uUrl || ''),
+          createdAt: data.createdAt as Timestamp | undefined,
+          updatedAt: data.updatedAt as Timestamp | undefined,
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch {
+        // Logged via handleFirestoreError
+      }
+    }
+  );
+}

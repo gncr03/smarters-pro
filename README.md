@@ -1,11 +1,14 @@
-<div align="center">
+# IPTV Smarters Pro — Android TV (Yatay / Landscape)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Android TV kumanda (D-Pad) uyumlu, yatay (`sensorLandscape`) ekran kilitli, Xtream Codes API & M3U destekli IPTV Smarters Pro uygulaması.
 
-  <h1>Built with AI Studio</h2>
+## Özellikler
+- **Yatay Android TV Arayüzü**: 720p, 1080p ve 4K Android TV ekranlarına uyumlu sabit 16:9 yatay düzen.
+- **TV Kumandası (D-Pad) Desteği**: Yön tuşları (`▲ ▼ ◄ ►`), `OK/Enter` ve `Geri` tuşlarıyla tam gezinme ve belirgin odak halkası.
+- **Doğrudan APK Çalışma**: Capacitor Native HTTP ve cleartext HTTP desteği sayesinde harici sunucu gerekmeden Xtream Codes API, M3U URL ve HLS yayınlarını doğrudan açar.
+- **Otomatik APK Derleme (GitHub Actions)**: Kod GitHub'a gönderildiğinde APK otomatik olarak derlenir ve **Releases** sekmesine yüklenir.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## GitHub'a Yükleme ve APK İndirme Adımları
+1. AI Studio sağ üst menüsündeki **GitHub'a Kaydet (Save to GitHub)** seçeneğiyle yeni bir GitHub deposu oluşturup projeyi gönderin (veya projeyi indirip kendi GitHub deponuza `git push` yapın).
+2. GitHub deponuzda **Actions** sekmesini açın — **"Build Android TV Landscape APK"** iş akışı otomatik olarak başlayacaktır.
+3. Derleme (~2–3 dakika) bittiğinde **Releases** bölümünden veya **Actions → Artifacts** kısmından **`SmartersPro-AndroidTV-Landscape.apk`** dosyasını indirip Android TV cihazınıza kurun.

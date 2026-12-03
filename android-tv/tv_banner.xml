@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Deep Midnight Navy TV Banner Background -->
+    <path
+        android:fillColor="#090D24"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Teal Accent Stripe -->
+    <path
+        android:fillColor="#006B7D"
+        android:pathData="M0,152h320v28h-320z" />
+    <!-- TV Screen Outline -->
+    <path
+        android:pathData="M110,48 L128,64 M150,48 L132,64"
+        android:strokeWidth="5"
+        android:strokeColor="#23D69E"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M94,66 h72 a12,12 0 0 1 12,12 v44 a12,12 0 0 1 -12,12 h-72 a12,12 0 0 1 -12,-12 v-44 a12,12 0 0 1 12,-12 z"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFF"
+        android:fillColor="#111936" />
+    <!-- Play Triangle inside TV -->
+    <path
+        android:fillColor="#23D69E"
+        android:pathData="M122,84 L148,100 L122,116 Z" />
+    <!-- Signal Bars Right -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M196,80 h44 v8 h-44 z M196,96 h32 v8 h-32 z M196,112 h52 v8 h-52 z" />
+</vector>
