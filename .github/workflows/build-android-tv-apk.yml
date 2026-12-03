@@ -30,12 +30,12 @@ jobs:
 
       - name: Install Dependencies & Build Web Bundle
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Install Capacitor Android & Generate Android Project
         run: |
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
 
       - name: Apply Android TV Landscape Manifest, MainActivity & Banner
