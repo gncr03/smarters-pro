@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.0.4",
+  "versionCode": 5,
+  "versionName": "1.0.5",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
-  "releaseNotes": "Yerel kanal önbelleği (açılışta otomatik yeniden indirme yok), hızlı kanal ve kumanda geçişleri, büyük TV için ortalanmış giriş ekranı."
+  "releaseNotes": "Sabit OTA imza sertifikası (uygulama içi sorunsuz güncelleme), yerel kanal önbelleği, hızlı kanal ve kumanda geçişleri, büyük TV için ortalanmış giriş ekranı."
 }
