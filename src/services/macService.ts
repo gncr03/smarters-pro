@@ -13,6 +13,7 @@ import {
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {db, handleFirestoreError, OperationType} from './firebase';
 
 const STORAGE_DEVICE_MAC = 'smarters_device_mac_v1';
@@ -430,6 +431,118 @@ export function subscribeToOwnerMacDevices(
   );
 }
 
+interface FirestoreRestValue {
+  stringValue?: string;
+  nullValue?: null;
+  mapValue?: {fields?: Record<string, FirestoreRestValue>};
+}
+
+function parseFirestoreRestMacDevice(
+  macId: string,
+  fields?: Record<string, FirestoreRestValue>
+): MacDeviceRecord | null {
+  if (!fields) return null;
+  const str = (key: string) => fields[key]?.stringValue ?? '';
+  const plFields = fields.activePlaylist?.mapValue?.fields;
+  let activePlaylist: ActiveMacPlaylistSnapshot | null = null;
+  if (plFields && plFields.id?.stringValue) {
+    activePlaylist = {
+      id: plFields.id.stringValue,
+      name: plFields.name?.stringValue || 'MAC Listesi',
+      type: plFields.type?.stringValue === 'm3u_url' ? 'm3u_url' : 'xtream',
+      serverUrl: plFields.serverUrl?.stringValue || '',
+      username: plFields.username?.stringValue || '',
+      password: plFields.password?.stringValue || '',
+      m3uUrl: plFields.m3uUrl?.stringValue || '',
+    };
+  }
+  return {
+    macId,
+    macAddress: str('macAddress') || formatMacAddress(macId),
+    label: str('label') || macId,
+    status: str('status') === 'suspended' ? 'suspended' : 'active',
+    ownerId: str('ownerId'),
+    activePlaylist,
+  };
+}
+
+async function fetchMacDeviceViaRest(macId: string): Promise<MacDeviceRecord | null | undefined> {
+  const cleanMacId = normalizeMacId(macId);
+  if (!MAC_ID_REGEX.test(cleanMacId)) return null;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseConfig.projectId
+  )}/databases/${encodeURIComponent(
+    firebaseConfig.firestoreDatabaseId
+  )}/documents/macDevices/${encodeURIComponent(cleanMacId)}?key=${encodeURIComponent(
+    firebaseConfig.apiKey
+  )}`;
+
+  try {
+    let status = 0;
+    let payload: {fields?: Record<string, FirestoreRestValue>} | null = null;
+
+    const nativeHttp = (
+      window as Window & {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: {
+            CapacitorHttp?: {
+              get: (opts: {
+                url: string;
+                responseType?: 'text' | 'json';
+                connectTimeout?: number;
+                readTimeout?: number;
+              }) => Promise<{status: number; data: unknown}>;
+            };
+          };
+        };
+      }
+    ).Capacitor?.Plugins?.CapacitorHttp;
+
+    let usedNative = false;
+    if (nativeHttp && typeof nativeHttp.get === 'function') {
+      try {
+        const resp = await nativeHttp.get({
+          url,
+          responseType: 'text',
+          connectTimeout: 12000,
+          readTimeout: 15000,
+        });
+        usedNative = true;
+        status = resp.status;
+        if (status === 200) {
+          payload =
+            typeof resp.data === 'string'
+              ? (JSON.parse(resp.data) as {fields?: Record<string, FirestoreRestValue>})
+              : (resp.data as {fields?: Record<string, FirestoreRestValue>});
+        }
+      } catch {
+        usedNative = false;
+      }
+    }
+
+    if (!usedNative) {
+      const res = await fetch(url, {cache: 'no-store'});
+      status = res.status;
+      if (res.ok) {
+        payload = (await res.json()) as {fields?: Record<string, FirestoreRestValue>};
+      }
+    }
+
+    if (status === 404) return null;
+    if (status !== 200 || !payload) return undefined;
+    return parseFirestoreRestMacDevice(cleanMacId, payload.fields);
+  } catch {
+    return undefined;
+  }
+}
+
+function getDeviceSignature(dev: MacDeviceRecord | null): string {
+  if (!dev) return 'NULL';
+  const pl = dev.activePlaylist;
+  return `${dev.macId}|${dev.status}|${pl ? `${pl.id}|${pl.name}|${pl.type}|${pl.serverUrl}|${pl.username}|${pl.password}|${pl.m3uUrl}` : 'NONE'}`;
+}
+
 export function subscribeToMacDevice(
   macId: string,
   onData: (device: MacDeviceRecord | null) => void,
@@ -437,15 +550,45 @@ export function subscribeToMacDevice(
 ): Unsubscribe {
   const cleanMacId = normalizeMacId(macId);
   const path = `macDevices/${cleanMacId}`;
-  return onSnapshot(
+  let disposed = false;
+  let lastEmittedSig: string | null = null;
+  let sdkHealthy = false;
+
+  const emitIfChanged = (dev: MacDeviceRecord | null) => {
+    if (disposed) return;
+    const sig = getDeviceSignature(dev);
+    if (sig === lastEmittedSig) return;
+    lastEmittedSig = sig;
+    onData(dev);
+  };
+
+  const syncFromRest = () => {
+    void fetchMacDeviceViaRest(cleanMacId).then((dev) => {
+      if (dev !== undefined) {
+        emitIfChanged(dev);
+      }
+    });
+  };
+
+  // Immediate REST fetch so Android APK gets MAC playlist instantly on launch even before WebChannel connects
+  syncFromRest();
+
+  const unsubSnapshot = onSnapshot(
     doc(db, 'macDevices', cleanMacId),
     (snap) => {
+      const fromServer = !snap.metadata.fromCache;
+      if (fromServer) {
+        sdkHealthy = true;
+      } else if (!snap.exists()) {
+        // Ignore stale empty cache snapshots while waiting for server or REST
+        return;
+      }
       if (!snap.exists()) {
-        onData(null);
+        emitIfChanged(null);
         return;
       }
       const data = snap.data();
-      onData({
+      emitIfChanged({
         macId: snap.id,
         macAddress: String(data.macAddress || formatMacAddress(snap.id)),
         label: String(data.label || snap.id),
@@ -457,6 +600,7 @@ export function subscribeToMacDevice(
       });
     },
     (error) => {
+      sdkHealthy = false;
       if (onError) onError(error);
       try {
         handleFirestoreError(error, OperationType.GET, path);
@@ -465,6 +609,26 @@ export function subscribeToMacDevice(
       }
     }
   );
+
+  // Safety net poll for Android TV / restricted networks: keeps playlist additions, edits & deletions synced even if SDK stream drops
+  const pollTimer = window.setInterval(() => {
+    if (disposed || sdkHealthy) return;
+    syncFromRest();
+  }, 5000);
+
+  const onVisibilityChange = () => {
+    if (!disposed && document.visibilityState === 'visible') {
+      syncFromRest();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  return () => {
+    disposed = true;
+    window.clearInterval(pollTimer);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    unsubSnapshot();
+  };
 }
 
 export function subscribeToMacPlaylists(

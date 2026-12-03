@@ -11,10 +11,28 @@ import type {
   XtreamAccountInfo,
 } from '../types/iptv';
 
+interface CapacitorHttpResponse {
+  status: number;
+  data: unknown;
+}
+
+interface CapacitorHttpPlugin {
+  get: (options: {
+    url: string;
+    headers?: Record<string, string>;
+    responseType?: 'text' | 'json';
+    connectTimeout?: number;
+    readTimeout?: number;
+  }) => Promise<CapacitorHttpResponse>;
+}
+
 declare global {
   interface Window {
     Capacitor?: {
       isNativePlatform?: () => boolean;
+      Plugins?: {
+        CapacitorHttp?: CapacitorHttpPlugin;
+      };
     };
   }
 }
@@ -27,6 +45,30 @@ export function isAndroidTvNative(): boolean {
 function normalizeServerBase(serverUrl: string): string {
   const trimmed = serverUrl.trim().replace(/\/+$/, '');
   return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+}
+
+async function nativeHttpGetRaw(url: string): Promise<{status: number; data: unknown}> {
+  const nativeHttp = window.Capacitor?.Plugins?.CapacitorHttp;
+  if (nativeHttp && typeof nativeHttp.get === 'function') {
+    try {
+      const resp = await nativeHttp.get({
+        url,
+        headers: {
+          'User-Agent': 'IPTVSmartersPro/4.0 (Android TV)',
+          Accept: 'application/json, text/plain, */*',
+        },
+        responseType: 'text',
+        connectTimeout: 20000,
+        readTimeout: 30000,
+      });
+      return {status: resp.status, data: resp.data};
+    } catch {
+      // Fall back to WebView fetch if native plugin call fails
+    }
+  }
+  const res = await fetch(url);
+  const text = await res.text();
+  return {status: res.status, data: text};
 }
 
 async function callXtreamDirect<T>(
@@ -46,11 +88,22 @@ async function callXtreamDirect<T>(
       endpoint.searchParams.set(k, String(v));
     }
   }
-  const res = await fetch(endpoint.toString());
-  if (!res.ok) {
-    throw new Error(`Sunucu yanıt hatası (${res.status})`);
+  const {status, data} = await nativeHttpGetRaw(endpoint.toString());
+  if (status < 200 || status >= 300) {
+    throw new Error(`Sunucu yanıt hatası (${status})`);
   }
-  return (await res.json()) as T;
+  if (typeof data === 'string') {
+    const trimmed = data.trim();
+    if (!trimmed) {
+      throw new Error('Xtream sunucusu boş yanıt döndürdü.');
+    }
+    try {
+      return JSON.parse(trimmed) as T;
+    } catch {
+      throw new Error('Xtream sunucusu geçersiz JSON yanıtı döndürdü.');
+    }
+  }
+  return data as T;
 }
 
 async function callXtreamApi<T>(
@@ -466,11 +519,11 @@ export function buildCatchUpStreamUrl(
 
 export async function fetchM3uFromUrl(url: string): Promise<string> {
   if (isAndroidTvNative()) {
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error(`M3U listesi indirilemedi (HTTP ${res.status})`);
+    const {status, data} = await nativeHttpGetRaw(url);
+    if (status < 200 || status >= 300) {
+      throw new Error(`M3U listesi indirilemedi (HTTP ${status})`);
     }
-    return await res.text();
+    return typeof data === 'string' ? data : JSON.stringify(data);
   }
   const res = await fetch('/api/m3u', {
     method: 'POST',

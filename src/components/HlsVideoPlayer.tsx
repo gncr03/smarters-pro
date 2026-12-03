@@ -129,8 +129,16 @@ export function HlsVideoPlayer({
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [isCssFullscreen, setIsCssFullscreen] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const waitingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTimeRef = useRef<number>(0);
+  const lastUiTimeUpdateRef = useRef<number>(0);
+  const hasStartedRef = useRef<boolean>(false);
+  const isBufferingRef = useRef<boolean>(true);
+  const tsStallHistoryRef = useRef<{url: string; timestamps: number[]}>({
+    url: '',
+    timestamps: [],
+  });
 
   const clearWaitingTimer = useCallback(() => {
     if (waitingTimerRef.current) {
@@ -159,6 +167,9 @@ export function HlsVideoPlayer({
     let cancelled = false;
     clearWaitingTimer();
     lastTimeRef.current = 0;
+    lastUiTimeUpdateRef.current = 0;
+    hasStartedRef.current = false;
+    isBufferingRef.current = true;
     setHasStarted(false);
     setIsBuffering(true);
     setErrorMsg(null);
@@ -283,6 +294,145 @@ export function HlsVideoPlayer({
 
     let mediaRecoveryAttempts = 0;
     let networkRecoveryAttempts = 0;
+    let lastCheckedTime = -1;
+    let stalledMs = 0;
+    let watchdogRecoveries = 0;
+
+    // Unified anti-freeze watchdog: bridges dropped-packet buffer holes & recovers silent stalls automatically
+    const watchdogTimer = window.setInterval(() => {
+      if (cancelled || video.paused || !hasStartedRef.current) {
+        stalledMs = 0;
+        lastCheckedTime = video.currentTime;
+        return;
+      }
+
+      const ct = video.currentTime;
+      const buffered = video.buffered;
+
+      // 1. Keep a smooth live buffer cushion without runaway memory drift on MPEG-TS
+      if (engine === 'mpegts' && isLive && buffered.length > 0) {
+        const bufEnd = buffered.end(buffered.length - 1);
+        if (bufEnd - ct > 14) {
+          try {
+            video.currentTime = Math.max(ct, bufEnd - 3);
+          } catch {
+            // Ignore seek failure
+          }
+          stalledMs = 0;
+          lastCheckedTime = video.currentTime;
+          return;
+        }
+      }
+
+      // 2. Check if playback is advancing normally
+      if (ct > lastCheckedTime + 0.05) {
+        lastCheckedTime = ct;
+        stalledMs = 0;
+        return;
+      }
+
+      stalledMs += 1200;
+
+      // 3. Micro-gap auto-jump: if a dropped packet left a small hole in video.buffered, hop right over it
+      if (stalledMs >= 1800 && buffered.length > 0) {
+        for (let i = 0; i < buffered.length; i++) {
+          const bStart = buffered.start(i);
+          const bEnd = buffered.end(i);
+          if (bStart > ct + 0.04 && bStart - ct < 8 && bEnd > bStart + 0.2) {
+            try {
+              video.currentTime = bStart + 0.08;
+              video.play().catch(() => {});
+              stalledMs = 0;
+              lastCheckedTime = video.currentTime;
+              return;
+            } catch {
+              // Fall through to deeper recovery
+            }
+          }
+        }
+      }
+
+      // 4. Mid-stall gentle recovery (4.8s frozen)
+      if (stalledMs >= 4800 && stalledMs < 9000) {
+        if (engine === 'hls' && hlsRef.current && watchdogRecoveries < 2) {
+          watchdogRecoveries++;
+          if (watchdogRecoveries === 1) {
+            hlsRef.current.startLoad();
+          } else {
+            hlsRef.current.recoverMediaError();
+          }
+          video.play().catch(() => {});
+          return;
+        }
+
+        if (engine === 'mpegts' && buffered.length > 0) {
+          const bufEnd = buffered.end(buffered.length - 1);
+          if (bufEnd - ct > 0.6) {
+            try {
+              video.currentTime = Math.max(ct + 0.2, bufEnd - 1.5);
+              video.play().catch(() => {});
+              stalledMs = 2400;
+              return;
+            } catch {
+              // Fall through to full reconnect
+            }
+          }
+        }
+      }
+
+      // 5. Hard stall recovery (7.2s frozen on MPEG-TS, 10.8s on HLS/native)
+      const hardThreshold = engine === 'mpegts' ? 7200 : 10800;
+      if (stalledMs >= hardThreshold) {
+        stalledMs = 0;
+
+        if (engine === 'mpegts') {
+          const now = Date.now();
+          const prev =
+            tsStallHistoryRef.current.url === streamUrl
+              ? tsStallHistoryRef.current.timestamps.filter((ts) => now - ts < 60000)
+              : [];
+          prev.push(now);
+          tsStallHistoryRef.current = {url: streamUrl, timestamps: prev};
+
+          // If raw TS keeps stalling twice in 60s, auto-upgrade to buffered HLS for stutter-free viewing
+          if (prev.length >= 2 && canTryAltHls) {
+            teardownPlayers();
+            setStageForCurrent('alt_hls');
+            return;
+          }
+
+          teardownPlayers();
+          setReloadNonce((n) => n + 1);
+          return;
+        }
+
+        if (engine === 'hls' && hlsRef.current) {
+          if (watchdogRecoveries < 4) {
+            watchdogRecoveries++;
+            hlsRef.current.stopLoad();
+            hlsRef.current.startLoad(-1);
+            video.play().catch(() => {});
+          } else {
+            teardownPlayers();
+            setReloadNonce((n) => n + 1);
+          }
+          return;
+        }
+
+        if (engine === 'native') {
+          if (isLive) {
+            setReloadNonce((n) => n + 1);
+          } else {
+            try {
+              video.currentTime = ct + 0.25;
+              video.play().catch(() => {});
+            } catch {
+              // Ignore seek failure
+            }
+          }
+        }
+      }
+    }, 1200);
 
     if (engine === 'mpegts') {
       const player = mpegts.createPlayer(
@@ -293,16 +443,17 @@ export function HlsVideoPlayer({
         },
         {
           enableWorker: false,
-          // Keep stash buffer enabled and disable aggressive latency-chasing seeks to prevent 2-3s freeze loops
+          // Generous 512KB stash buffer absorbs IPTV server & Wi-Fi burst jitter without stuttering
           enableStashBuffer: true,
-          stashInitialSize: 128,
+          stashInitialSize: 512,
           liveBufferLatencyChasing: false,
           lazyLoad: false,
           autoCleanupSourceBuffer: true,
-          autoCleanupMaxBackwardDuration: 18,
-          autoCleanupMinBackwardDuration: 10,
+          autoCleanupMaxBackwardDuration: 24,
+          autoCleanupMinBackwardDuration: 12,
           fixAudioTimestampGap: true,
           accurateSeek: false,
+          reuseRedirectedURL: true,
         }
       );
       mpegtsRef.current = player;
@@ -313,6 +464,8 @@ export function HlsVideoPlayer({
       const onFirstFrame = () => {
         if (cancelled) return;
         clearWaitingTimer();
+        hasStartedRef.current = true;
+        isBufferingRef.current = false;
         setHasStarted(true);
         setIsBuffering(false);
         setStatusNotice(null);
@@ -322,12 +475,34 @@ export function HlsVideoPlayer({
 
       player.on(mpegts.Events.ERROR, () => {
         if (cancelled) return;
+        // If stream already started and dropped mid-playback, retry once or upgrade to buffered HLS on repeated drops
+        if (hasStartedRef.current) {
+          const now = Date.now();
+          const prev =
+            tsStallHistoryRef.current.url === streamUrl
+              ? tsStallHistoryRef.current.timestamps.filter((ts) => now - ts < 60000)
+              : [];
+          prev.push(now);
+          tsStallHistoryRef.current = {url: streamUrl, timestamps: prev};
+
+          if (prev.length >= 2 && canTryAltHls) {
+            teardownPlayers();
+            setStageForCurrent('alt_hls');
+            return;
+          }
+          if (prev.length === 1) {
+            teardownPlayers();
+            setReloadNonce((n) => n + 1);
+            return;
+          }
+        }
         teardownPlayers();
         advanceFallbackStage();
       });
 
       return () => {
         cancelled = true;
+        window.clearInterval(watchdogTimer);
         clearWaitingTimer();
         video.removeEventListener('loadeddata', onFirstFrame);
         teardownPlayers();
@@ -339,24 +514,31 @@ export function HlsVideoPlayer({
     if (engine === 'hls') {
       const hls = new Hls({
         enableWorker: true,
-        // Progressive Fetch starts decoding immediately while maintaining a 2-segment edge buffer for stutter-free playback
+        // Deep, stutter-resistant live/VOD buffer with resilient segment retries
         progressive: true,
         lowLatencyMode: false,
         startLevel: -1,
         startFragPrefetch: true,
         initialLiveManifestSize: 1,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 6,
-        maxBufferLength: isLive ? 12 : 30,
-        maxMaxBufferLength: isLive ? 24 : 60,
-        backBufferLength: isLive ? 10 : 20,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 10,
+        maxBufferLength: isLive ? 25 : 45,
+        maxMaxBufferLength: isLive ? 45 : 90,
+        backBufferLength: isLive ? 15 : 30,
+        maxBufferHole: 1.0,
+        maxStarvationDelay: 4,
         highBufferWatchdogPeriod: 2,
-        nudgeMaxRetry: 5,
-        manifestLoadingTimeOut: 7000,
-        manifestLoadingMaxRetry: 2,
-        levelLoadingTimeOut: 7000,
-        fragLoadingTimeOut: 10000,
-        fragLoadingMaxRetry: 3,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
+        manifestLoadingTimeOut: 12000,
+        manifestLoadingMaxRetry: 5,
+        manifestLoadingRetryDelay: 700,
+        levelLoadingTimeOut: 12000,
+        levelLoadingMaxRetry: 5,
+        levelLoadingRetryDelay: 700,
+        fragLoadingTimeOut: 20000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 700,
       });
 
       hlsRef.current = hls;
@@ -373,6 +555,7 @@ export function HlsVideoPlayer({
 
       hls.on(Hls.Events.BUFFER_APPENDED, () => {
         if (!cancelled) {
+          isBufferingRef.current = false;
           setIsBuffering(false);
           setStatusNotice(null);
         }
@@ -382,9 +565,15 @@ export function HlsVideoPlayer({
         if (cancelled || !data.fatal) return;
 
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (networkRecoveryAttempts < 1 && effectiveUrl.startsWith('/api/stream')) {
+          const maxNetRetries = hasStartedRef.current ? 4 : 2;
+          if (networkRecoveryAttempts < maxNetRetries) {
             networkRecoveryAttempts++;
-            hls.startLoad();
+            const delay = Math.min(2500, 500 * networkRecoveryAttempts);
+            window.setTimeout(() => {
+              if (!cancelled && hlsRef.current === hls) {
+                hls.startLoad();
+              }
+            }, delay);
             return;
           }
           teardownPlayers();
@@ -393,8 +582,11 @@ export function HlsVideoPlayer({
         }
 
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          if (mediaRecoveryAttempts < 2) {
+          if (mediaRecoveryAttempts < 3) {
             mediaRecoveryAttempts++;
+            if (mediaRecoveryAttempts === 2) {
+              hls.swapAudioCodec();
+            }
             hls.recoverMediaError();
             return;
           }
@@ -409,6 +601,7 @@ export function HlsVideoPlayer({
 
       return () => {
         cancelled = true;
+        window.clearInterval(watchdogTimer);
         teardownPlayers();
         video.pause();
         video.removeAttribute('src');
@@ -422,6 +615,7 @@ export function HlsVideoPlayer({
 
     const onCanPlay = () => {
       if (cancelled) return;
+      isBufferingRef.current = false;
       setIsBuffering(false);
       setStatusNotice(null);
       if (initialTimeSec > 0 && !isLive && stage !== 'remux' && stage !== 'transcode') {
@@ -444,6 +638,7 @@ export function HlsVideoPlayer({
 
     return () => {
       cancelled = true;
+      window.clearInterval(watchdogTimer);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onError);
       video.pause();
@@ -453,6 +648,7 @@ export function HlsVideoPlayer({
   }, [
     streamUrl,
     stage,
+    reloadNonce,
     compact,
     settings.useProxyForStreams,
     autoPlay,
@@ -590,16 +786,20 @@ export function HlsVideoPlayer({
           clearWaitingTimer();
           // Debounce mid-stream waiting events so brief network jitters never flash an overlay
           waitingTimerRef.current = setTimeout(() => {
+            isBufferingRef.current = true;
             setIsBuffering(true);
-          }, hasStarted ? 650 : 0);
+          }, hasStartedRef.current ? 900 : 0);
         }}
         onCanPlay={() => {
           clearWaitingTimer();
+          isBufferingRef.current = false;
           setIsBuffering(false);
           setStatusNotice(null);
         }}
         onPlaying={() => {
           clearWaitingTimer();
+          hasStartedRef.current = true;
+          isBufferingRef.current = false;
           setHasStarted(true);
           setIsBuffering(false);
           setStatusNotice(null);
@@ -612,14 +812,25 @@ export function HlsVideoPlayer({
           if (v.currentTime !== lastTimeRef.current && v.currentTime > 0) {
             lastTimeRef.current = v.currentTime;
             clearWaitingTimer();
-            if (!hasStarted) setHasStarted(true);
-            if (isBuffering) {
+            if (!hasStartedRef.current) {
+              hasStartedRef.current = true;
+              setHasStarted(true);
+            }
+            if (isBufferingRef.current) {
+              isBufferingRef.current = false;
               setIsBuffering(false);
               setStatusNotice(null);
             }
           }
-          setCurrentTime(v.currentTime);
-          setDuration(Number.isFinite(v.duration) ? v.duration : 0);
+          // Skip frequent React re-renders during Live TV; throttle VOD timeline updates to 500ms
+          if (!isLive) {
+            const now = Date.now();
+            if (now - lastUiTimeUpdateRef.current >= 500) {
+              lastUiTimeUpdateRef.current = now;
+              setCurrentTime(v.currentTime);
+              setDuration(Number.isFinite(v.duration) ? v.duration : 0);
+            }
+          }
           if (onProgressRef.current && v.currentTime > 0) {
             onProgressRef.current(v.currentTime, Number.isFinite(v.duration) ? v.duration : 0);
           }
@@ -685,7 +896,15 @@ export function HlsVideoPlayer({
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              onClick={() => setStageForCurrent('proxy')}
+              onClick={() => {
+                if (isAndroidTvNative()) {
+                  setStageForCurrent('auto');
+                  setReloadNonce((n) => n + 1);
+                } else {
+                  setStageForCurrent('proxy');
+                  setReloadNonce((n) => n + 1);
+                }
+              }}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />

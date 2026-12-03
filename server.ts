@@ -435,16 +435,15 @@ async function startServer() {
 
       let {response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts);
 
-      // Strict 1-connection IPTV panels can need ~150-250ms to release the previous channel slot
+      // Strict 1-connection IPTV panels can need ~250-350ms to release the previous channel slot
       if (
-        preempted &&
         (response.status === 403 || response.status === 429 || response.status === 503) &&
         !upstreamAbort.signal.aborted
       ) {
         if (response.body) {
           response.body.cancel().catch(() => {});
         }
-        await abortableDelay(250, upstreamAbort.signal);
+        await abortableDelay(preempted ? 300 : 400, upstreamAbort.signal);
         ({response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts));
       }
 
@@ -490,7 +489,8 @@ async function startServer() {
       }
 
       const nodeStream = Readable.fromWeb(
-        response.body as unknown as import('node:stream/web').ReadableStream
+        response.body as unknown as import('node:stream/web').ReadableStream,
+        {highWaterMark: 256 * 1024}
       );
       activeNodeStream = nodeStream;
 
@@ -542,13 +542,15 @@ async function startServer() {
       const args: string[] = [
         '-hide_banner',
         '-loglevel', 'error',
-        '-fflags', '+genpts+nobuffer',
-        '-probesize', '131072',
-        '-analyzeduration', '300000',
+        '-fflags', '+genpts+discardcorrupt',
+        '-probesize', '524288',
+        '-analyzeduration', '800000',
+        '-thread_queue_size', '1024',
         '-user_agent', 'IPTVSmartersPro/4.0',
         '-reconnect', '1',
         '-reconnect_streamed', '1',
-        '-reconnect_delay_max', '2',
+        '-reconnect_on_network_error', '1',
+        '-reconnect_delay_max', '3',
       ];
 
       if (startSec > 0) {
