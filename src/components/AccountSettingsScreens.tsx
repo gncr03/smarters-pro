@@ -1,6 +1,7 @@
-import {Check, RefreshCw, Settings, Shield, Trash2, UserCheck} from 'lucide-react';
+import {Check, Download, RefreshCw, Settings, Shield, Trash2, UserCheck} from 'lucide-react';
 import {useState} from 'react';
 import {useSmarters} from '../context/SmartersContext';
+import {checkForOtaUpdate, getInstalledAppVersion} from '../services/otaUpdateService';
 import type {AppLanguage, StreamFormat} from '../types/iptv';
 import {TvSafeInput} from './TvSafeInput';
 
@@ -115,10 +116,31 @@ export function AccountInfoScreen() {
 export function SettingsScreen() {
   const {settings, updateSettings, clearHistory, t} = useSmarters();
   const [savedNotice, setSavedNotice] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckMsg, setUpdateCheckMsg] = useState<string | null>(null);
+  const installedVersion = getInstalledAppVersion();
 
   const triggerSaved = () => {
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const handleManualUpdateCheck = async () => {
+    setCheckingUpdate(true);
+    setUpdateCheckMsg(null);
+    try {
+      const res = await checkForOtaUpdate();
+      if (res) {
+        window.dispatchEvent(new CustomEvent('smarters:check-ota'));
+        setUpdateCheckMsg(`Yeni sürüm bulundu: v${res.remote.versionName} (${res.remote.versionCode})`);
+      } else {
+        setUpdateCheckMsg(
+          `Uygulamanız güncel (v${installedVersion.versionName} · Kod ${installedVersion.versionCode})`
+        );
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
   };
 
   return (
@@ -276,6 +298,32 @@ export function SettingsScreen() {
                 />
               </div>
             )}
+          </div>
+
+          {/* App Version & Manual OTA Update Check */}
+          <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-semibold text-white">
+                Uygulama Sürümü &amp; OTA Güncelleme
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5 font-mono tabular-nums">
+                Yüklü Sürüm: v{installedVersion.versionName} (versionCode: {installedVersion.versionCode})
+              </div>
+              {updateCheckMsg && (
+                <div className="text-xs text-fuchsia-300 mt-1.5 font-medium">
+                  {updateCheckMsg}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={() => void handleManualUpdateCheck()}
+              className="tv-focus inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shrink-0"
+            >
+              <Download className={`w-4 h-4 ${checkingUpdate ? 'animate-bounce' : ''}`} />
+              {checkingUpdate ? 'Kontrol Ediliyor...' : 'Güncellemeleri Kontrol Et'}
+            </button>
           </div>
         </div>
 

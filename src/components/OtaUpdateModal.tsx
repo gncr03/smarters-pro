@@ -44,13 +44,44 @@ export function OtaUpdateModal({
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void checkForOtaUpdate().then((result) => {
-      if (active && result) {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const runCheck = async (forceReopen = false) => {
+      const result = await checkForOtaUpdate();
+      if (!active) return;
+      if (result) {
         setUpdateInfo(result);
+        if (forceReopen) {
+          setDismissed(false);
+        }
       }
+    };
+
+    void runCheck(false).then(() => {
+      // Retry once after 6s in case Android TV Wi-Fi was still connecting at cold boot
+      retryTimer = setTimeout(() => {
+        if (active) void runCheck(false);
+      }, 6000);
     });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runCheck(false);
+      }
+    };
+
+    const handleManualTrigger = () => {
+      void runCheck(true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('smarters:check-ota', handleManualTrigger);
+
     return () => {
       active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('smarters:check-ota', handleManualTrigger);
     };
   }, [enabled]);
 

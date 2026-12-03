@@ -80,6 +80,12 @@ jobs:
           done
           npx cap sync android
 
+      - name: Restore Persistent Android Debug Keystore (for Seamless OTA Upgrades)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: smarters-pro-android-debug-keystore-v1
+
       - name: Compile Android TV APK (Gradle)
         working-directory: android
         run: |
