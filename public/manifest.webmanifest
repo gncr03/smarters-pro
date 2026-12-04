@@ -1,7 +1,7 @@
 {
-  "name": "IPTV Smarters Pro TV",
-  "short_name": "Smarters Pro",
-  "description": "Android TV uyumlu yatay ekran IPTV Smarters Pro medya oynatıcı.",
+  "name": "GncrTv",
+  "short_name": "GncrTv",
+  "description": "Android TV uyumlu yatay ekran GncrTv medya oynatıcı.",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "landscape",
@@ -9,9 +9,9 @@
   "theme_color": "#000000",
   "icons": [
     {
-      "src": "/assets/aistudio/logo-3d-thin-420_12815e56.webp",
-      "sizes": "420x315",
-      "type": "image/webp",
+      "src": "/assets/gncrtv-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

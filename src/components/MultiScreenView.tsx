@@ -69,7 +69,7 @@ export function MultiScreenView() {
       {/* Toolbar */}
       <div className="px-6 py-3 border-b border-white/10 bg-black flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
-          <LayoutGrid className="w-5 h-5 text-emerald-400" />
+          <LayoutGrid className="w-5 h-5 text-[#D4B47C]" />
           <h1 className="font-display text-lg font-bold text-white">
             {t('multiScreen')}
           </h1>
@@ -83,7 +83,7 @@ export function MultiScreenView() {
               onClick={() => setLayout(mode)}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 layout === mode
-                  ? 'bg-emerald-500 text-slate-950'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -117,7 +117,7 @@ export function MultiScreenView() {
                 key={idx}
                 type="button"
                 onClick={() => setPickingSlot(idx)}
-                className="rounded-xl border border-dashed border-slate-700 hover:border-emerald-500/70 bg-slate-900/40 hover:bg-slate-900/70 flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer"
+                className="rounded-xl border border-dashed border-slate-700 hover:border-[#D4B47C]/70 bg-slate-900/40 hover:bg-slate-900/70 flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-[#E5CDA0] transition-colors cursor-pointer"
               >
                 <span className="w-12 h-12 rounded-full bg-slate-800/80 flex items-center justify-center">
                   <Plus className="w-6 h-6" />
@@ -131,7 +131,7 @@ export function MultiScreenView() {
             <div
               key={`${idx}_${ch.id}`}
               className={`relative rounded-xl overflow-hidden bg-black border-2 transition-colors flex flex-col ${
-                isAudioActive ? 'border-emerald-500' : 'border-slate-800'
+                isAudioActive ? 'border-[#D4B47C]' : 'border-slate-800'
               }`}
             >
               <HlsVideoPlayer
@@ -155,7 +155,7 @@ export function MultiScreenView() {
                     onClick={() => setAudioSlot(isAudioActive ? -1 : idx)}
                     className={`p-1.5 rounded-md backdrop-blur-sm cursor-pointer ${
                       isAudioActive
-                        ? 'bg-emerald-500 text-slate-950'
+                        ? 'bg-[#286575] text-[#FAF6EE] border border-[#D4B47C]/50'
                         : 'bg-black/75 text-slate-200 hover:bg-slate-800'
                     }`}
                     title={isAudioActive ? t('mute') : t('unmute')}
@@ -240,7 +240,7 @@ export function MultiScreenView() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t('searchPlaceholder')}
-                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-black border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-black border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                 />
               </div>
             </div>

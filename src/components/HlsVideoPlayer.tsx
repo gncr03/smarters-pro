@@ -918,7 +918,7 @@ export function HlsVideoPlayer({
         hasStarted ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="p-3 rounded-full bg-black/55 backdrop-blur-sm">
-              <div className="w-7 h-7 rounded-full border-2 border-sky-400/30 border-t-sky-400 animate-spin" />
+              <div className="w-7 h-7 rounded-full border-2 border-[#D4B47C]/25 border-t-[#D4B47C] animate-spin" />
             </div>
           </div>
         ) : (
@@ -934,7 +934,7 @@ export function HlsVideoPlayer({
                 />
               </div>
             )}
-            <div className="w-8 h-8 rounded-full border-2 border-sky-400/30 border-t-sky-400 animate-spin" />
+            <div className="w-8 h-8 rounded-full border-2 border-[#D4B47C]/25 border-t-[#D4B47C] animate-spin" />
             {statusNotice && (
               <span className="text-xs font-medium text-slate-200 bg-black/80 px-3 py-1.5 rounded-lg border border-white/10">
                 {statusNotice}
@@ -960,9 +960,9 @@ export function HlsVideoPlayer({
                   setReloadNonce((n) => n + 1);
                 }
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/40 text-white text-xs font-semibold transition-all cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3.5 h-3.5 text-[#E5CDA0]" />
               {t('retryProxy')}
             </button>
             {!isAndroidTvNative() && (
@@ -1004,7 +1004,7 @@ export function HlsVideoPlayer({
                 if (videoRef.current) videoRef.current.currentTime = val;
                 setCurrentTime(val);
               }}
-              className="flex-1 h-1.5 accent-sky-400 cursor-pointer"
+              className="flex-1 h-1.5 accent-[#D4B47C] cursor-pointer"
             />
             <span className="text-xs font-mono tabular-nums text-slate-400">
               {formatTime(duration)}
@@ -1082,7 +1082,7 @@ export function HlsVideoPlayer({
                 step={0.05}
                 value={isMuted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                className="w-20 h-1 accent-sky-400 hidden sm:block cursor-pointer"
+                className="w-20 h-1 accent-[#D4B47C] hidden sm:block cursor-pointer"
               />
             )}
 

@@ -247,7 +247,7 @@ export function SeriesScreen() {
               </div>
 
               {activeSeries.genre && (
-                <p className="text-xs text-fuchsia-400 font-medium">{activeSeries.genre}</p>
+                <p className="text-xs text-[#D4B47C] font-medium">{activeSeries.genre}</p>
               )}
 
               {activeSeries.plot && (
@@ -271,7 +271,7 @@ export function SeriesScreen() {
                   onClick={() => setActiveSeason(sKey)}
                   className={`px-4 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${
                     activeSeason === sKey
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/40 text-white shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
                       : 'bg-slate-900 border border-slate-800 text-slate-300 hover:text-white'
                   }`}
                 >
@@ -304,7 +304,7 @@ export function SeriesScreen() {
                         poster: ep.stillUrl || activeSeries.poster,
                       })
                     }
-                    className="group flex items-center gap-4 p-3.5 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-fuchsia-500/60 text-left transition-colors cursor-pointer"
+                    className="group flex items-center gap-4 p-3.5 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-[#D4B47C]/60 text-left transition-colors cursor-pointer"
                   >
                     <div className="relative w-32 aspect-video rounded-lg overflow-hidden bg-slate-950 shrink-0">
                       <MediaPoster
@@ -314,14 +314,14 @@ export function SeriesScreen() {
                         className="w-full h-full object-cover"
                       />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <span className="w-8 h-8 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center">
+                        <span className="w-8 h-8 rounded-full bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/50 text-[#FAF6EE] flex items-center justify-center">
                           <Play className="w-4 h-4 fill-current ml-0.5" />
                         </span>
                       </div>
                     </div>
 
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs font-mono tabular-nums text-fuchsia-400">
+                      <div className="text-xs font-mono tabular-nums text-[#D4B47C]">
                         {t('episode')} {ep.episodeNum}
                         {ep.duration ? ` · ${ep.duration}` : ''}
                       </div>
@@ -390,8 +390,8 @@ export function SeriesScreen() {
               onClick={() => setSelectedCategoryId('ALL')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ALL'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('allCategories')}</span>
@@ -405,8 +405,8 @@ export function SeriesScreen() {
               onClick={() => setSelectedCategoryId('FAV')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'FAV'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('favorites')}</span>
@@ -420,8 +420,8 @@ export function SeriesScreen() {
               onClick={() => setSelectedCategoryId('ADDED')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ADDED'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('recentlyAdded')}</span>
@@ -439,8 +439,8 @@ export function SeriesScreen() {
                   onClick={() => setSelectedCategoryId(cat.categoryId)}
                   className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                     selectedCategoryId === cat.categoryId
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                      : 'text-slate-100 hover:bg-white/10'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                      : 'text-slate-200 hover:bg-white/10'
                   }`}
                 >
                   <span className="truncate uppercase tracking-wide text-left">
@@ -550,7 +550,7 @@ export function SeriesScreen() {
                         setMenuOpen(false);
                       }}
                       className={`w-full px-4 py-2 text-left hover:bg-white/10 cursor-pointer ${
-                        sortBy === val ? 'text-fuchsia-400 font-semibold' : 'text-slate-200'
+                        sortBy === val ? 'text-[#D4B47C] font-semibold' : 'text-slate-200'
                       }`}
                     >
                       {label}
@@ -583,7 +583,7 @@ export function SeriesScreen() {
                       key={series.id}
                       type="button"
                       onClick={() => void handleOpenSeries(series)}
-                      className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#D946EF] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
+                      className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#D4B47C] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
                     >
                       <MediaPoster
                         src={series.poster}
@@ -593,7 +593,7 @@ export function SeriesScreen() {
                       />
 
                       {badgeScore && (
-                        <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#7C3AED] to-[#D926B8] text-white font-mono tabular-nums text-xs font-bold shadow-md">
+                        <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-[#163640]/95 border border-[#D4B47C]/50 text-[#F4E6C8] font-mono tabular-nums text-xs font-bold shadow-md">
                           {badgeScore}
                         </span>
                       )}
@@ -615,7 +615,7 @@ export function SeriesScreen() {
                     onClick={() =>
                       setVisibleCount((prev) => Math.min(prev + 60, visibleSeries.length))
                     }
-                    className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-sm font-semibold shadow-lg cursor-pointer"
+                    className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/40 text-white text-sm font-semibold shadow-lg cursor-pointer"
                   >
                     Daha Fazla Dizi Göster ({renderedSeries.length} / {visibleSeries.length})
                   </button>

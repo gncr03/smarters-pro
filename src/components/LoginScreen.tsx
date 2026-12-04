@@ -137,7 +137,7 @@ export function LoginScreen() {
               onClick={() => updateSettings({language: 'tr'})}
               className={`tv-focus px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 settings.language === 'tr'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -148,7 +148,7 @@ export function LoginScreen() {
               onClick={() => updateSettings({language: 'en'})}
               className={`tv-focus px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                 settings.language === 'en'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -191,7 +191,7 @@ export function LoginScreen() {
                   {profiles.map((p) => (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between gap-2.5 p-3 rounded-lg bg-black border border-white/10 hover:border-violet-500/50 transition-colors"
+                      className="flex items-center justify-between gap-2.5 p-3 rounded-lg bg-black border border-white/10 hover:border-[#D4B47C]/50 transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="text-xs sm:text-sm font-semibold text-white truncate">
@@ -213,9 +213,9 @@ export function LoginScreen() {
                           type="button"
                           disabled={isLoading}
                           onClick={() => void openSavedProfile(p)}
-                          className="tv-focus inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                          className="tv-focus inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/35 text-white text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
                         >
-                          <FolderOpen className="w-3.5 h-3.5" />
+                          <FolderOpen className="w-3.5 h-3.5 text-[#E5CDA0]" />
                           {t('loadProfile')}
                         </button>
                         <button
@@ -238,7 +238,7 @@ export function LoginScreen() {
           <div className="md:col-span-7 rounded-xl bg-[#0A0A0A] border border-white/10 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-fuchsia-400" />
+                <UserPlus className="w-4 h-4 text-[#D4B47C]" />
                 <h2 className="font-display text-base font-semibold text-white">
                   {t('addNewUser')}
                 </h2>
@@ -254,7 +254,7 @@ export function LoginScreen() {
                   }}
                   className={`tv-focus px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     tab === 'xtream'
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -268,7 +268,7 @@ export function LoginScreen() {
                   }}
                   className={`tv-focus px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     tab === 'm3u_url'
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -282,7 +282,7 @@ export function LoginScreen() {
                   }}
                   className={`tv-focus px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     tab === 'm3u_file'
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -321,7 +321,7 @@ export function LoginScreen() {
                         setXtreamPinError(false);
                       }}
                       placeholder="Şifre girin..."
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#0A0A0A] border border-white/15 text-center font-mono tracking-[0.35em] text-sm text-white placeholder:tracking-normal placeholder:font-sans placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#0A0A0A] border border-white/15 text-center font-mono tracking-[0.35em] text-sm text-white placeholder:tracking-normal placeholder:font-sans placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                     />
                     {xtreamPinError && (
                       <p className="mt-1.5 text-xs text-rose-400">
@@ -331,7 +331,7 @@ export function LoginScreen() {
                   </div>
                   <button
                     type="submit"
-                    className="tv-focus w-full py-2.5 px-5 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white font-semibold text-xs sm:text-sm transition-all cursor-pointer"
+                    className="tv-focus w-full py-2.5 px-5 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/40 text-white font-semibold text-xs sm:text-sm transition-all cursor-pointer"
                   >
                     Kilidi Aç ve Xtream Girişini Göster
                   </button>
@@ -348,7 +348,7 @@ export function LoginScreen() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t('playlistNamePlaceholder')}
-                  className="w-full px-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                  className="w-full px-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                 />
               </div>
 
@@ -365,7 +365,7 @@ export function LoginScreen() {
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder="user123"
-                        className="w-full px-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                        className="w-full px-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                       />
                     </div>
                     <div>
@@ -379,7 +379,7 @@ export function LoginScreen() {
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full px-3.5 py-2 pr-9 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                          className="w-full px-3.5 py-2 pr-9 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                         />
                         <button
                           type="button"
@@ -409,7 +409,7 @@ export function LoginScreen() {
                         value={serverUrl}
                         onChange={(e) => setServerUrl(e.target.value)}
                         placeholder={t('serverUrlPlaceholder')}
-                        className="w-full pl-9 pr-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                        className="w-full pl-9 pr-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                       />
                     </div>
                   </div>
@@ -430,7 +430,7 @@ export function LoginScreen() {
                       value={m3uUrl}
                       onChange={(e) => setM3uUrl(e.target.value)}
                       placeholder={t('m3uUrlPlaceholder')}
-                      className="w-full pl-9 pr-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                      className="w-full pl-9 pr-3.5 py-2 rounded-lg bg-black border border-white/15 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
                     />
                   </div>
                 </div>
@@ -441,8 +441,8 @@ export function LoginScreen() {
                   <label className="block text-xs font-medium text-slate-300 mb-1">
                     {t('m3uFileLabel')}
                   </label>
-                  <label className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-white/15 bg-black p-4 cursor-pointer hover:border-violet-500/70 transition-colors">
-                    <FileUp className="w-6 h-6 text-fuchsia-400" />
+                  <label className="flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-white/15 bg-black p-4 cursor-pointer hover:border-[#D4B47C]/70 transition-colors">
+                    <FileUp className="w-6 h-6 text-[#D4B47C]" />
                     <span className="text-xs sm:text-sm font-medium text-slate-200">
                       {fileName || '.m3u / .m3u8 dosyası seçmek için tıklayın'}
                     </span>
@@ -460,7 +460,7 @@ export function LoginScreen() {
                 <button
                   type="submit"
                   disabled={isLoading || (tab === 'm3u_file' && !fileContent)}
-                  className="tv-focus w-full py-2.5 px-5 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white font-semibold text-xs sm:text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50"
+                  className="tv-focus w-full py-2.5 px-5 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/40 text-white font-semibold text-xs sm:text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50"
                 >
                   {isLoading ? t('connecting') : t('connectBtn')}
                 </button>
@@ -473,9 +473,9 @@ export function LoginScreen() {
         {/* Compact Centered Device MAC Address Strip */}
         <div className="rounded-xl bg-[#0A0A0A] border border-white/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 text-xs">
-            <Monitor className="w-4 h-4 text-fuchsia-400 shrink-0" />
+            <Monitor className="w-4 h-4 text-[#D4B47C] shrink-0" />
             <span className="text-slate-400">Cihaz MAC Adresi:</span>
-            <span className="font-mono font-bold text-violet-300 tracking-wide">
+            <span className="font-mono font-bold text-[#E5CDA0] tracking-wide">
               {deviceIdentity.macAddress}
             </span>
             <button
@@ -500,9 +500,9 @@ export function LoginScreen() {
                 type="button"
                 disabled={isLoading}
                 onClick={() => void connectMacPlaylist(macDevice.activePlaylist!)}
-                className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap disabled:opacity-50"
+                className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/40 text-white text-xs font-semibold transition-all cursor-pointer whitespace-nowrap disabled:opacity-50"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
+                <Play className="w-3.5 h-3.5 text-[#E5CDA0] fill-current" />
                 {isLoading ? 'Yükleniyor...' : `MAC: ${macDevice.activePlaylist.name}`}
               </button>
             ) : (

@@ -251,8 +251,8 @@ export function MoviesScreen() {
               onClick={() => setSelectedCategoryId('ALL')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ALL'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('allCategories')}</span>
@@ -266,8 +266,8 @@ export function MoviesScreen() {
               onClick={() => setSelectedCategoryId('FAV')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'FAV'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('favorites')}</span>
@@ -281,8 +281,8 @@ export function MoviesScreen() {
               onClick={() => setSelectedCategoryId('RECENT')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'RECENT'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('recentHistory')}</span>
@@ -296,8 +296,8 @@ export function MoviesScreen() {
               onClick={() => setSelectedCategoryId('ADDED')}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                 selectedCategoryId === 'ADDED'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                  : 'text-slate-200 hover:bg-white/10'
               }`}
             >
               <span className="truncate">{t('recentlyAdded')}</span>
@@ -320,12 +320,12 @@ export function MoviesScreen() {
                   onClick={() => handleCategoryClick(cat.categoryId, cat.isAdult)}
                   className={`w-full flex items-center justify-between gap-2 px-4 py-3 rounded-full text-sm font-medium transition-all cursor-pointer ${
                     selectedCategoryId === cat.categoryId
-                      ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white font-semibold shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)]'
-                      : 'text-slate-100 hover:bg-white/10'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/35 text-white font-semibold shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)]'
+                      : 'text-slate-200 hover:bg-white/10'
                   }`}
                 >
                   <span className="truncate flex items-center gap-2 uppercase tracking-wide text-left">
-                    {locked && <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                    {locked && <Lock className="w-3.5 h-3.5 text-[#D4B47C] shrink-0" />}
                     {cat.categoryName}
                   </span>
                   <span className="font-mono tabular-nums text-sm opacity-90 shrink-0">
@@ -432,7 +432,7 @@ export function MoviesScreen() {
                         setMenuOpen(false);
                       }}
                       className={`w-full px-4 py-2 text-left hover:bg-white/10 cursor-pointer ${
-                        sortBy === val ? 'text-fuchsia-400 font-semibold' : 'text-slate-200'
+                        sortBy === val ? 'text-[#D4B47C] font-semibold' : 'text-slate-200'
                       }`}
                     >
                       {label}
@@ -466,7 +466,7 @@ export function MoviesScreen() {
                       key={movie.id}
                       type="button"
                       onClick={() => void handleOpenMovie(movie)}
-                      className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#A855F7] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
+                      className="tv-focus group relative aspect-[2/3] w-full rounded-md overflow-hidden bg-slate-950 border border-white/10 hover:ring-2 hover:ring-[#D4B47C] transition-transform duration-200 hover:scale-[1.02] cursor-pointer text-left"
                     >
                       <MediaPoster
                         src={movie.poster}
@@ -475,16 +475,16 @@ export function MoviesScreen() {
                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                       />
 
-                      {/* Logo-Matched Top-Left Rating Square Badge */}
+                      {/* GncrTv Top-Left Rating Badge */}
                       {badgeScore && (
-                        <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-gradient-to-r from-[#2563EB] to-[#9333EA] text-white font-mono tabular-nums text-xs font-bold shadow-md">
+                        <span className="absolute top-1.5 left-1.5 min-w-[24px] text-center px-1.5 py-0.5 rounded-[4px] bg-[#163640]/95 border border-[#D4B47C]/50 text-[#F4E6C8] font-mono tabular-nums text-xs font-bold shadow-md">
                           {badgeScore}
                         </span>
                       )}
 
                       {/* Hover Play Button */}
                       <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white flex items-center justify-center shadow-xl">
+                        <span className="w-11 h-11 rounded-full bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/55 text-[#FAF6EE] flex items-center justify-center shadow-xl">
                           <Play className="w-5 h-5 fill-current ml-0.5" />
                         </span>
                       </div>
@@ -507,7 +507,7 @@ export function MoviesScreen() {
                     onClick={() =>
                       setVisibleCount((prev) => Math.min(prev + 60, visibleMovies.length))
                     }
-                    className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white text-sm font-semibold shadow-lg cursor-pointer"
+                    className="tv-focus px-6 py-2.5 rounded-full bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/40 text-white text-sm font-semibold shadow-lg cursor-pointer"
                   >
                     Daha Fazla Film Göster ({renderedMovies.length} / {visibleMovies.length})
                   </button>
@@ -578,7 +578,7 @@ export function MoviesScreen() {
                   </div>
 
                   {selectedMovie.genre && (
-                    <p className="text-xs text-fuchsia-400 font-medium">{selectedMovie.genre}</p>
+                    <p className="text-xs text-[#D4B47C] font-medium">{selectedMovie.genre}</p>
                   )}
 
                   {selectedMovie.plot && (
@@ -614,9 +614,9 @@ export function MoviesScreen() {
                         initialTimeSec: savedPos,
                       });
                     }}
-                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white font-semibold text-sm shadow-[0_6px_20px_-6px_rgba(124,58,237,0.75)] transition-all cursor-pointer"
+                    className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/45 text-white font-semibold text-sm shadow-[0_6px_18px_-6px_rgba(40,101,117,0.75)] transition-all cursor-pointer"
                   >
-                    <Play className="w-4 h-4 fill-current" />
+                    <Play className="w-4 h-4 text-[#E5CDA0] fill-current" />
                     {t('watchNow')}
                   </button>
 
@@ -669,7 +669,7 @@ export function MoviesScreen() {
                 setPinError(false);
               }}
               placeholder="••••"
-              className="w-full text-center tracking-[0.5em] font-mono text-xl px-4 py-3 rounded-lg bg-black border border-white/15 text-white focus:outline-none focus:border-violet-500"
+              className="w-full text-center tracking-[0.5em] font-mono text-xl px-4 py-3 rounded-lg bg-black border border-white/15 text-white focus:outline-none focus:border-[#D4B47C]"
             />
             {pinError && <p className="text-xs text-rose-400">{t('wrongPin')}</p>}
             <div className="flex justify-end gap-2 pt-2">
@@ -682,7 +682,7 @@ export function MoviesScreen() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/40 text-white text-xs font-semibold cursor-pointer"
               >
                 {t('unlock')}
               </button>

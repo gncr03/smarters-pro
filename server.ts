@@ -640,12 +640,31 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
-    const {createServer: createViteServer} = await import('vite');
-    const vite = await createViteServer({
-      server: {middlewareMode: true},
-      appType: 'spa',
+    let viteMiddleware: express.RequestHandler | null = null;
+    const viteReady = (async () => {
+      const {createServer: createViteServer} = await import('vite');
+      const disableHmr = process.env.DISABLE_HMR === 'true';
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: !disableHmr,
+          watch: disableHmr ? null : undefined,
+        },
+        appType: 'spa',
+      });
+      viteMiddleware = vite.middlewares;
+      return vite.middlewares;
+    })();
+
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        viteMiddleware(req, res, next);
+        return;
+      }
+      viteReady
+        .then((mw) => mw(req, res, next))
+        .catch(next);
     });
-    app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));

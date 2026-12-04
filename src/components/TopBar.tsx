@@ -68,7 +68,7 @@ export function TopBar() {
                 onClick={() => setScreen(item.id)}
                 className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer border-b-2 ${
                   active
-                    ? 'text-fuchsia-400 border-fuchsia-400'
+                    ? 'text-[#D4B47C] border-[#D4B47C]'
                     : 'text-slate-400 hover:text-slate-100 border-transparent'
                 }`}
               >
@@ -92,9 +92,9 @@ export function TopBar() {
           onClick={triggerOtaUpdateModal}
           aria-label="Güncelle"
           title="Uygulamayı Güncelle"
-          className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold shadow-md transition-all whitespace-nowrap shrink-0 cursor-pointer"
+          className="tv-focus inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/45 text-[#F6ECDA] text-xs font-semibold shadow-md transition-all whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5 shrink-0" />
+          <Download className="w-3.5 h-3.5 text-[#D4B47C] shrink-0" />
           <span>Güncelle</span>
         </button>
 
@@ -106,8 +106,8 @@ export function TopBar() {
               aria-label={t('settings')}
               className={`tv-focus p-2 rounded-lg transition-colors cursor-pointer ${
                 screen === 'settings'
-                  ? 'bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] text-white'
-                  : 'bg-slate-800/70 hover:bg-slate-700 text-slate-300'
+                  ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/45 text-white'
+                  : 'bg-[#121619] hover:bg-[#1B2226] text-slate-300'
               }`}
             >
               <Settings className="w-4 h-4" />
@@ -115,9 +115,9 @@ export function TopBar() {
             <button
               type="button"
               onClick={logoutToProfiles}
-              className="tv-focus inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="tv-focus inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#121619] hover:bg-[#1B2226] border border-white/10 text-xs font-semibold text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Users className="w-3.5 h-3.5 text-fuchsia-400" />
+              <Users className="w-3.5 h-3.5 text-[#D4B47C]" />
               <span className="max-w-[120px] truncate">{activeProfile.name}</span>
             </button>
           </div>

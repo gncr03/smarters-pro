@@ -57,7 +57,7 @@ export function MasterSearchModal({
       >
         {/* Search Input Header */}
         <div className="flex items-center gap-3 px-5 py-4 border-b border-white/10 bg-black">
-          <Search className="w-5 h-5 text-sky-400 shrink-0" />
+          <Search className="w-5 h-5 text-[#D4B47C] shrink-0" />
           <TvSafeInput
             type="text"
             activeInputMode="search"
@@ -97,7 +97,7 @@ export function MasterSearchModal({
               {/* Live TV Matches */}
               {results.live.length > 0 && (
                 <section className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-400">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#6FA9B8]">
                     <Tv className="w-4 h-4" />
                     <span>CANLI TV ({results.live.length})</span>
                   </div>
@@ -118,7 +118,7 @@ export function MasterSearchModal({
                             channelList: catalog.liveChannels,
                           });
                         }}
-                        className="group flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/90 hover:bg-[#006B7D]/40 border border-slate-800 hover:border-teal-500/60 text-left transition-colors cursor-pointer"
+                        className="group flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/90 hover:bg-[#1B4957]/40 border border-slate-800 hover:border-[#5C9BA9]/60 text-left transition-colors cursor-pointer"
                       >
                         <div className="w-11 h-11 rounded-xl bg-white p-1 shrink-0 overflow-hidden flex items-center justify-center">
                           <MediaPoster
@@ -145,7 +145,7 @@ export function MasterSearchModal({
               {/* VOD Matches */}
               {results.vod.length > 0 && (
                 <section className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-orange-400">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#D4B47C]">
                     <Film className="w-4 h-4" />
                     <span>SEÇ İZLE — FİLMLER ({results.vod.length})</span>
                   </div>
@@ -165,7 +165,7 @@ export function MasterSearchModal({
                             poster: m.poster,
                           });
                         }}
-                        className="group relative aspect-[2/3] rounded-lg overflow-hidden bg-slate-950 border border-slate-800 hover:border-orange-400 text-left cursor-pointer"
+                        className="group relative aspect-[2/3] rounded-lg overflow-hidden bg-slate-950 border border-slate-800 hover:border-[#D4B47C] text-left cursor-pointer"
                       >
                         <MediaPoster
                           src={m.poster}
@@ -174,7 +174,7 @@ export function MasterSearchModal({
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
                         {m.rating && (
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#1F8CEB] text-[11px] font-bold font-mono tabular-nums text-white shadow">
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#163640]/95 border border-[#D4B47C]/50 text-[11px] font-bold font-mono tabular-nums text-[#F4E6C8] shadow">
                             {m.rating}
                           </span>
                         )}
@@ -184,7 +184,7 @@ export function MasterSearchModal({
                           </div>
                         </div>
                         <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <span className="w-9 h-9 rounded-full bg-orange-500 text-slate-950 flex items-center justify-center">
+                          <span className="w-9 h-9 rounded-full bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/50 text-[#FAF6EE] flex items-center justify-center">
                             <Play className="w-4 h-4 fill-current ml-0.5" />
                           </span>
                         </div>
@@ -197,7 +197,7 @@ export function MasterSearchModal({
               {/* Series Matches */}
               {results.series.length > 0 && (
                 <section className="space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-violet-400">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#8EB3C7]">
                     <Layers className="w-4 h-4" />
                     <span>SERİLER ({results.series.length})</span>
                   </div>
@@ -210,7 +210,7 @@ export function MasterSearchModal({
                           onClose();
                           setScreen('series');
                         }}
-                        className="group flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/90 hover:bg-violet-500/20 border border-slate-800 hover:border-violet-500/60 text-left transition-colors cursor-pointer"
+                        className="group flex items-center gap-3 p-2.5 rounded-xl bg-slate-900/90 hover:bg-[#1E3344]/50 border border-slate-800 hover:border-[#D4B47C]/55 text-left transition-colors cursor-pointer"
                       >
                         <div className="w-10 h-14 rounded overflow-hidden bg-slate-950 shrink-0">
                           <MediaPoster

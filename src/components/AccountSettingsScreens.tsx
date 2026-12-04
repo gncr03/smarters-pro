@@ -34,7 +34,7 @@ export function AccountInfoScreen() {
     <div className="min-h-[calc(100vh-4rem)] p-6 lg:p-10 bg-black">
       <div className="max-w-3xl mx-auto space-y-6">
         <div className="flex items-center gap-3">
-          <UserCheck className="w-6 h-6 text-violet-400" />
+          <UserCheck className="w-6 h-6 text-[#D4B47C]" />
           <h1 className="font-display text-2xl font-bold text-white">
             {t('accountInfo')}
           </h1>
@@ -43,7 +43,7 @@ export function AccountInfoScreen() {
         <div className="rounded-2xl bg-[#0A0A0A] border border-white/10 divide-y divide-white/10">
           <div className="flex items-center justify-between px-6 py-4 text-sm">
             <span className="text-slate-400">Cihaz MAC Adresi</span>
-            <span className="font-mono font-bold text-sky-300">
+            <span className="font-mono font-bold text-[#E5CDA0]">
               {deviceIdentity.macAddress}
             </span>
           </div>
@@ -95,9 +95,9 @@ export function AccountInfoScreen() {
             type="button"
             disabled={isLoading}
             onClick={() => void refreshCurrentProfile()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-sm font-semibold cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/40 text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 text-[#E5CDA0] ${isLoading ? 'animate-spin' : ''}`} />
             {t('refreshPlaylist')}
           </button>
 
@@ -129,7 +129,7 @@ export function SettingsScreen() {
       <div className="max-w-3xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Settings className="w-6 h-6 text-sky-400" />
+            <Settings className="w-6 h-6 text-[#D4B47C]" />
             <h1 className="font-display text-2xl font-bold text-white">
               {t('settings')}
             </h1>
@@ -161,7 +161,7 @@ export function SettingsScreen() {
                   }}
                   className={`px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
                     settings.language === lang
-                      ? 'bg-sky-500 text-slate-950'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -192,7 +192,7 @@ export function SettingsScreen() {
                   }}
                   className={`px-3.5 py-1.5 rounded-md text-xs font-mono font-semibold cursor-pointer whitespace-nowrap ${
                     settings.streamFormat === fmt
-                      ? 'bg-sky-500 text-slate-950'
+                      ? 'bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] text-white'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -219,7 +219,7 @@ export function SettingsScreen() {
                 updateSettings({useProxyForStreams: e.target.checked});
                 triggerSaved();
               }}
-              className="w-5 h-5 accent-sky-500 cursor-pointer shrink-0"
+              className="w-5 h-5 accent-[#347888] cursor-pointer shrink-0"
             />
           </div>
 
@@ -235,7 +235,7 @@ export function SettingsScreen() {
                 updateSettings({autoPlayLive: e.target.checked});
                 triggerSaved();
               }}
-              className="w-5 h-5 accent-sky-500 cursor-pointer shrink-0"
+              className="w-5 h-5 accent-[#347888] cursor-pointer shrink-0"
             />
           </div>
 
@@ -243,7 +243,7 @@ export function SettingsScreen() {
           <div className="p-5 space-y-4">
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-amber-400" />
+                <Shield className="w-4 h-4 text-[#D4B47C]" />
                 <span className="text-sm font-semibold text-white">
                   {t('settingsParental')}
                 </span>
@@ -255,7 +255,7 @@ export function SettingsScreen() {
                   updateSettings({parentalEnabled: e.target.checked});
                   triggerSaved();
                 }}
-                className="w-5 h-5 accent-amber-500 cursor-pointer"
+                className="w-5 h-5 accent-[#D4B47C] cursor-pointer"
               />
             </div>
 
@@ -294,9 +294,9 @@ export function SettingsScreen() {
             <button
               type="button"
               onClick={triggerOtaUpdateModal}
-              className="tv-focus inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-xs font-semibold cursor-pointer shrink-0"
+              className="tv-focus inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/45 text-white text-xs font-semibold cursor-pointer shrink-0"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4 text-[#E5CDA0]" />
               Güncelle
             </button>
           </div>

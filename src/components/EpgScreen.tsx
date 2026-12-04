@@ -33,7 +33,7 @@ export function EpgScreen() {
     <div className="h-[calc(100vh-4rem)] flex flex-col bg-black overflow-hidden">
       <div className="px-6 py-4 border-b border-white/10 bg-black flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
-          <CalendarClock className="w-5 h-5 text-sky-400" />
+          <CalendarClock className="w-5 h-5 text-[#D4B47C]" />
           <h1 className="font-display text-lg font-bold text-white">{t('epgGuide')}</h1>
         </div>
         <div className="relative w-full sm:w-72">
@@ -45,7 +45,7 @@ export function EpgScreen() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t('searchPlaceholder')}
-            className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0D0D0D] border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+            className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0D0D0D] border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#D4B47C]"
           />
         </div>
       </div>
@@ -64,7 +64,7 @@ export function EpgScreen() {
                   <div
                     key={slot}
                     className={`px-3 py-3 border-r border-slate-800/70 ${
-                      isCurrent ? 'text-sky-400 font-semibold bg-sky-500/10' : ''
+                      isCurrent ? 'text-[#E5CDA0] font-semibold bg-[#1B4957]/35' : ''
                     }`}
                   >
                     {formatHour(slot)}
@@ -116,7 +116,7 @@ export function EpgScreen() {
                     <span className="text-xs font-semibold text-slate-100 truncate flex-1">
                       {ch.name}
                     </span>
-                    <Play className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <Play className="w-3.5 h-3.5 text-[#D4B47C] shrink-0" />
                   </button>
 
                   <div className="col-span-9 grid grid-cols-6">
@@ -131,14 +131,14 @@ export function EpgScreen() {
                         <div
                           key={slot}
                           className={`px-3 py-3 border-r border-slate-800/50 text-xs flex flex-col justify-center ${
-                            isLiveSlot ? 'bg-sky-500/10' : ''
+                            isLiveSlot ? 'bg-[#1B4957]/30' : ''
                           }`}
                         >
                           {prog ? (
                             <>
                               <span
                                 className={`font-medium truncate ${
-                                  isLiveSlot ? 'text-sky-300' : 'text-slate-200'
+                                  isLiveSlot ? 'text-[#E5CDA0]' : 'text-slate-200'
                                 }`}
                               >
                                 {prog.title}

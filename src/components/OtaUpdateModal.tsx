@@ -203,9 +203,9 @@ export function OtaUpdateModal({
       aria-labelledby="ota-update-title"
       className="fixed inset-0 z-[90] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6"
     >
-      <div className="relative w-full max-w-md rounded-2xl bg-[#0A0A0A] border border-white/15 shadow-[0_24px_70px_-15px_rgba(124,58,237,0.55)] overflow-hidden">
-        {/* Top Logo-Matched Neon Accent Bar */}
-        <div className="h-1.5 w-full bg-gradient-to-r from-[#00B4FF] via-[#7C3AED] to-[#F43F9E]" />
+      <div className="relative w-full max-w-md rounded-2xl bg-[#0A0C0E] border border-[#D4B47C]/25 shadow-[0_24px_70px_-15px_rgba(27,73,87,0.55)] overflow-hidden">
+        {/* Top GncrTv Accent Bar */}
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#1F5362] via-[#5A97A6] to-[#D4B47C]" />
 
         {canDismiss && (
           <button
@@ -221,13 +221,13 @@ export function OtaUpdateModal({
         <div className="p-6 sm:p-7 space-y-5">
           {/* Header */}
           <div className="flex items-start gap-3.5 pr-6">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#D926B8] flex items-center justify-center shadow-lg shrink-0">
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#1B4957] via-[#286575] to-[#347888] border border-[#D4B47C]/45 flex items-center justify-center shadow-lg shrink-0">
               {manualChecking ? (
-                <Loader2 className="w-6 h-6 text-white animate-spin" />
+                <Loader2 className="w-6 h-6 text-[#E5CDA0] animate-spin" />
               ) : hasNewUpdate ? (
-                <Sparkles className="w-6 h-6 text-white" />
+                <Sparkles className="w-6 h-6 text-[#E5CDA0]" />
               ) : (
-                <CheckCircle2 className="w-6 h-6 text-white" />
+                <CheckCircle2 className="w-6 h-6 text-[#E5CDA0]" />
               )}
             </div>
             <div>
@@ -266,14 +266,14 @@ export function OtaUpdateModal({
                 </div>
               </div>
               <div className="border-l border-white/10 pl-3">
-                <div className="text-[11px] uppercase tracking-wider text-fuchsia-400">
+                <div className="text-[11px] uppercase tracking-wider text-[#D4B47C]">
                   {hasNewUpdate ? 'Yeni Sürüm' : 'Sunucu Sürümü'}
                 </div>
                 <div className="mt-0.5 font-mono tabular-nums text-sm font-bold text-white">
                   {activeRemote ? (
                     <>
                       v{activeRemote.versionName}{' '}
-                      <span className="text-fuchsia-300">({activeRemote.versionCode})</span>
+                      <span className="text-[#E5CDA0]">({activeRemote.versionCode})</span>
                     </>
                   ) : (
                     <span className="text-slate-500">—</span>
@@ -300,9 +300,9 @@ export function OtaUpdateModal({
 
           {/* Live Download Progress */}
           {(progressEvent.status === 'downloading' || progressEvent.status === 'downloaded') && (
-            <div className="space-y-2 rounded-xl bg-black border border-violet-500/30 p-4">
+            <div className="space-y-2 rounded-xl bg-black border border-[#4E8898]/40 p-4">
               <div className="flex items-center justify-between text-xs font-medium">
-                <span className="inline-flex items-center gap-2 text-violet-300">
+                <span className="inline-flex items-center gap-2 text-[#E5CDA0]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   {progressEvent.message || 'Güncelleme indiriliyor...'}
                 </span>
@@ -312,7 +312,7 @@ export function OtaUpdateModal({
               </div>
               <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#00B4FF] via-[#7C3AED] to-[#F43F9E] transition-all duration-200"
+                  className="h-full rounded-full bg-gradient-to-r from-[#286575] via-[#5A97A6] to-[#D4B47C] transition-all duration-200"
                   style={{width: `${Math.max(4, progressEvent.progress)}%`}}
                 />
               </div>
@@ -373,16 +373,16 @@ export function OtaUpdateModal({
                   type="button"
                   disabled={isDownloading}
                   onClick={() => handleStartUpdate(activeRemote.apkUrl)}
-                  className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 disabled:opacity-60 text-white text-sm font-semibold shadow-[0_10px_28px_-8px_rgba(124,58,237,0.8)] transition-all cursor-pointer"
+                  className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/45 disabled:opacity-60 text-white text-sm font-semibold shadow-[0_10px_28px_-10px_rgba(40,101,117,0.75)] transition-all cursor-pointer"
                 >
                   {isDownloading ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-4 h-4 text-[#E5CDA0] animate-spin" />
                       İndiriliyor...
                     </>
                   ) : (
                     <>
-                      <Download className="w-4 h-4" />
+                      <Download className="w-4 h-4 text-[#E5CDA0]" />
                       {progressEvent.status === 'error'
                         ? 'Tekrar Dene'
                         : hasNewUpdate
@@ -396,9 +396,9 @@ export function OtaUpdateModal({
                   ref={primaryButtonRef}
                   type="button"
                   onClick={() => void runManualCheck()}
-                  className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#7C3AED] to-[#D926B8] hover:brightness-110 text-white text-sm font-semibold shadow-lg transition-all cursor-pointer"
+                  className="tv-focus inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#1B4957] via-[#286575] to-[#347888] hover:brightness-110 border border-[#D4B47C]/45 text-white text-sm font-semibold shadow-lg transition-all cursor-pointer"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 text-[#E5CDA0]" />
                   Tekrar Kontrol Et
                 </button>
               )}

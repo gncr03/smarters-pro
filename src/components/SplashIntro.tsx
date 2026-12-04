@@ -1,7 +1,7 @@
 import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useState} from 'react';
 
-const APP_LOGO_SRC = '/assets/aistudio/logo-3d-thin-420_12815e56.webp';
+const APP_LOGO_SRC = '/assets/gncrtv-logo.png?v=2';
 
 interface SplashIntroProps {
   onComplete: () => void;
@@ -43,44 +43,44 @@ export function SplashIntro({onComplete}: SplashIntroProps) {
           exit={{opacity: 0}}
           transition={{duration: 0.45, ease: [0.16, 1, 0.3, 1]}}
           onClick={() => setVisible(false)}
-          className="fixed inset-0 z-[100] w-screen h-screen bg-black flex items-center justify-center overflow-hidden select-none cursor-pointer"
+          className="fixed inset-0 z-[100] w-screen h-screen bg-[#071216]/85 backdrop-blur-xl flex items-center justify-center overflow-hidden select-none cursor-pointer"
           aria-label="Uygulama açılıyor"
         >
-          {/* Ambient neon blue-to-magenta radial aura matching the 3D logo */}
+          {/* Calm slate-teal and warm champagne-gold radial aura matching GncrTv */}
           <motion.div
-            initial={{opacity: 0, scale: 0.65}}
-            animate={{opacity: [0, 0.9, 0.65], scale: [0.65, 1.15, 1.05]}}
-            exit={{opacity: 0, scale: 1.25}}
+            initial={{opacity: 0, scale: 0.72}}
+            animate={{opacity: [0, 0.9, 0.65], scale: [0.72, 1.12, 1.04]}}
+            exit={{opacity: 0, scale: 1.2}}
             transition={{duration: 1.8, ease: [0.16, 1, 0.3, 1]}}
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.34)_0%,rgba(217,70,239,0.24)_36%,rgba(0,0,0,0)_72%)]"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(52,120,136,0.34)_0%,rgba(212,180,124,0.16)_36%,rgba(0,0,0,0)_72%)]"
           />
 
-          {/* Fullscreen commanding logo animation */}
+          {/* Fullscreen commanding transparent GncrTv logo animation */}
           <motion.div
-            initial={{opacity: 0, scale: 0.72, filter: 'brightness(0.6) blur(8px)'}}
+            initial={{opacity: 0, scale: 0.78, filter: 'brightness(0.75) blur(6px)'}}
             animate={{
               opacity: 1,
-              scale: [0.72, 1.04, 1],
-              filter: ['brightness(0.6) blur(8px)', 'brightness(1.18) blur(0px)', 'brightness(1) blur(0px)'],
+              scale: [0.78, 1.03, 1],
+              filter: ['brightness(0.75) blur(6px)', 'brightness(1.12) blur(0px)', 'brightness(1) blur(0px)'],
             }}
-            exit={{opacity: 0, scale: 1.12, filter: 'brightness(1.25)'}}
+            exit={{opacity: 0, scale: 1.1, filter: 'brightness(1.15)'}}
             transition={{duration: 1.05, ease: [0.16, 1, 0.3, 1]}}
-            className="relative w-[92vw] h-[86vh] flex items-center justify-center p-4 sm:p-8"
+            className="relative w-[70vw] max-w-xl h-[54vh] flex items-center justify-center p-4 sm:p-8 bg-transparent"
           >
             <img
               src={APP_LOGO_SRC}
-              alt="IPTV Smarters Pro"
+              alt="GncrTv"
               draggable={false}
-              className="w-full h-full object-contain drop-shadow-[0_0_50px_rgba(168,85,247,0.45)]"
+              className="w-full h-full object-contain bg-transparent drop-shadow-[0_0_32px_rgba(212,180,124,0.28)]"
             />
           </motion.div>
 
-          {/* Subtle diagonal light sweep across the fullscreen splash */}
+          {/* Subtle warm champagne diagonal light sweep across the splash */}
           <motion.div
             initial={{x: '-120%', opacity: 0}}
-            animate={{x: '140%', opacity: [0, 0.45, 0]}}
+            animate={{x: '140%', opacity: [0, 0.3, 0]}}
             transition={{duration: 1.1, delay: 0.45, ease: 'easeInOut'}}
-            className="pointer-events-none absolute inset-y-0 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/20 to-transparent"
+            className="pointer-events-none absolute inset-y-0 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-[#D4B47C]/15 to-transparent"
           />
         </motion.div>
       )}

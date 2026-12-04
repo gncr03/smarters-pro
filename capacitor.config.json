@@ -1,6 +1,6 @@
 {
   "appId": "com.smarterspro.androidtv",
-  "appName": "Smarters Pro TV",
+  "appName": "GncrTv",
   "webDir": "dist",
   "server": {
     "androidScheme": "http",
