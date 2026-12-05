@@ -222,19 +222,33 @@ async function fetchWithSafeRedirects(
   throw new Error('Too many redirects.');
 }
 
-async function resolveFinalSafeUrl(targetUrl: string, maxRedirects = 8): Promise<string> {
+async function resolveFinalSafeUrl(
+  targetUrl: string,
+  maxRedirects = 8,
+  externalSignal?: AbortSignal
+): Promise<string> {
   let currentUrl = targetUrl;
   for (let i = 0; i <= maxRedirects; i++) {
     const validated = await validateExternalUrl(currentUrl);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 6500);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timer);
+        throw new Error('Client disconnected.');
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, {once: true});
+    }
     try {
       const response = await fetch(validated.toString(), {
-        method: 'HEAD',
+        method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
         headers: {
           'User-Agent': 'IPTVSmartersPro/4.0',
+          Accept: '*/*',
+          Range: 'bytes=0-0',
         },
       });
       if (response.body) {
@@ -248,9 +262,15 @@ async function resolveFinalSafeUrl(targetUrl: string, maxRedirects = 8): Promise
       }
       return validated.toString();
     } catch {
+      if (externalSignal?.aborted) {
+        throw new Error('Client disconnected.');
+      }
       return validated.toString();
     } finally {
       clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
     }
   }
   throw new Error('Too many redirects.');
@@ -277,6 +297,15 @@ function inferMediaContentType(upstreamType: string, finalUrl: string): string {
   if (cleanPath.endsWith('.mkv')) return 'video/webm';
   if (cleanPath.endsWith('.webm')) return 'video/webm';
   if (cleanPath.endsWith('.mov')) return 'video/mp4';
+  if (cleanPath.endsWith('.avi')) return 'video/x-msvideo';
+  if (cleanPath.endsWith('.flv')) return 'video/x-flv';
+  if (cleanPath.endsWith('.mp3')) return 'audio/mpeg';
+  if (cleanPath.endsWith('.aac')) return 'audio/aac';
+  if (cleanPath.endsWith('.ogg') || cleanPath.endsWith('.oga')) return 'audio/ogg';
+  if (cleanPath.endsWith('.opus')) return 'audio/opus';
+  if (cleanPath.endsWith('.m4a')) return 'audio/mp4';
+  if (cleanPath.endsWith('.flac')) return 'audio/flac';
+  if (cleanPath.endsWith('.wav')) return 'audio/wav';
 
   return upstreamType || 'video/mp4';
 }
@@ -429,21 +458,25 @@ async function startServer() {
       const fetchOpts = {
         method: req.method === 'HEAD' ? 'HEAD' : 'GET',
         headers: forwardHeaders,
-        timeoutMs: 18000,
+        timeoutMs: 25000,
         externalSignal: upstreamAbort.signal,
       };
 
       let {response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts);
 
-      // Strict 1-connection IPTV panels can need ~250-350ms to release the previous channel slot
+      // Strict 1-connection IPTV panels or transient upstream blips can need ~300-450ms to release/recover
       if (
-        (response.status === 403 || response.status === 429 || response.status === 503) &&
+        (response.status === 403 ||
+          response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504) &&
         !upstreamAbort.signal.aborted
       ) {
         if (response.body) {
           response.body.cancel().catch(() => {});
         }
-        await abortableDelay(preempted ? 300 : 400, upstreamAbort.signal);
+        await abortableDelay(preempted ? 350 : 450, upstreamAbort.signal);
         ({response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts));
       }
 
@@ -523,7 +556,7 @@ async function startServer() {
   app.get('/api/stream', handleStreamProxy);
   app.head('/api/stream', handleStreamProxy);
 
-  // Fast VOD / MKV / AC3 / HEVC remuxer & transcoder with low-latency ffmpeg probing
+  // Resilient VOD / MKV / AC3 / HEVC / Radio remuxer & transcoder with safe ffmpeg pipe draining
   app.get('/api/transcode', async (req, res) => {
     const rawUrl = req.query.url;
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
@@ -533,27 +566,77 @@ async function startServer() {
 
     const channelKey = typeof req.query.ck === 'string' && req.query.ck.trim() ? req.query.ck.trim() : undefined;
     const mode = req.query.mode === 'transcode' ? 'transcode' : 'remux';
+    const isLive = req.query.live === '1';
     const rawStart = Number(req.query.start || 0);
     const startSec = Number.isFinite(rawStart) && rawStart > 0 && rawStart <= 43200 ? Math.floor(rawStart) : 0;
 
+    const reqAbort = new AbortController();
+    let ffProcess: ReturnType<typeof spawn> | null = null;
+    let startupTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const killFfmpeg = () => {
+      reqAbort.abort();
+      if (startupTimer) {
+        clearTimeout(startupTimer);
+        startupTimer = null;
+      }
+      if (ffProcess && !ffProcess.killed) {
+        ffProcess.kill('SIGKILL');
+      }
+      if (!res.writableEnded && res.headersSent) {
+        res.end();
+      }
+    };
+
+    const registration = channelKey
+      ? registerChannelConnection(channelKey, killFfmpeg)
+      : {unregister: () => {}, preempted: false};
+    const {unregister, preempted} = registration;
+
+    res.on('close', () => {
+      unregister();
+      reqAbort.abort();
+      if (startupTimer) {
+        clearTimeout(startupTimer);
+        startupTimer = null;
+      }
+      if (ffProcess && !ffProcess.killed) {
+        ffProcess.kill('SIGKILL');
+      }
+    });
+
     try {
-      const finalUrl = await resolveFinalSafeUrl(rawUrl);
+      // Allow 1-connection IPTV panels a brief window to release a preempted live slot
+      if (preempted) {
+        await abortableDelay(300, reqAbort.signal);
+      }
+
+      const finalUrl = await resolveFinalSafeUrl(rawUrl, 8, reqAbort.signal);
+      if (reqAbort.signal.aborted) {
+        unregister();
+        return;
+      }
 
       const args: string[] = [
         '-hide_banner',
         '-loglevel', 'error',
+        '-protocol_whitelist', 'http,https,tcp,tls,crypto,pipe',
+        '-ignore_unknown',
         '-fflags', '+genpts+discardcorrupt',
-        '-probesize', '524288',
-        '-analyzeduration', '800000',
+        '-probesize', isLive ? '1500000' : '5000000',
+        '-analyzeduration', isLive ? '1500000' : '5000000',
         '-thread_queue_size', '1024',
         '-user_agent', 'IPTVSmartersPro/4.0',
         '-reconnect', '1',
-        '-reconnect_streamed', '1',
         '-reconnect_on_network_error', '1',
-        '-reconnect_delay_max', '3',
+        '-reconnect_delay_max', '4',
       ];
 
-      if (startSec > 0) {
+      if (isLive) {
+        args.push('-reconnect_streamed', '1');
+      }
+
+      if (startSec > 0 && !isLive) {
         args.push('-ss', String(startSec));
       }
 
@@ -561,8 +644,11 @@ async function startServer() {
 
       if (mode === 'remux') {
         args.push(
-          '-map', '0:v:0',
+          '-map', '0:V:0?',
           '-map', '0:a:0?',
+          '-sn',
+          '-dn',
+          '-max_muxing_queue_size', '2048',
           '-c:v', 'copy',
           '-c:a', 'aac',
           '-ac', '2',
@@ -570,8 +656,11 @@ async function startServer() {
         );
       } else {
         args.push(
-          '-map', '0:v:0',
+          '-map', '0:V:0?',
           '-map', '0:a:0?',
+          '-sn',
+          '-dn',
+          '-max_muxing_queue_size', '2048',
           '-c:v', 'libx264',
           '-preset', 'ultrafast',
           '-tune', 'zerolatency',
@@ -589,49 +678,82 @@ async function startServer() {
         'pipe:1'
       );
 
-      res.setHeader('Content-Type', 'video/mp4');
-      res.setHeader('Cache-Control', 'no-store');
-      res.socket?.setNoDelay(true);
-      res.flushHeaders();
-
       const ff = spawn('/usr/bin/ffmpeg', args, {
         shell: false,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      ffProcess = ff;
 
-      const killFfmpeg = () => {
-        if (!ff.killed) {
+      // Always drain stderr continuously so the 64 KB pipe buffer can NEVER fill and deadlock ffmpeg
+      let stderrTail = '';
+      ff.stderr.on('data', (chunk: Buffer) => {
+        const text = chunk.toString('utf8');
+        stderrTail = (stderrTail + text).slice(-1024);
+      });
+
+      let startedStreaming = false;
+
+      // Abort stuck ffmpeg probes that fail to emit a single media byte within 22 seconds
+      startupTimer = setTimeout(() => {
+        if (!startedStreaming && !ff.killed) {
           ff.kill('SIGKILL');
+          unregister();
+          if (!res.headersSent) {
+            res.status(502).json({error: 'Akış zaman aşımına uğradı.'});
+          }
         }
-        if (!res.writableEnded) {
-          res.end();
+      }, 22000);
+
+      ff.stdout.once('data', (firstChunk: Buffer) => {
+        if (reqAbort.signal.aborted || res.writableEnded) {
+          if (!ff.killed) ff.kill('SIGKILL');
+          return;
         }
-      };
-
-      const {unregister} = channelKey
-        ? registerChannelConnection(channelKey, killFfmpeg)
-        : {unregister: () => {}};
-
-      res.on('close', () => {
-        unregister();
-        if (!ff.killed) ff.kill('SIGKILL');
+        startedStreaming = true;
+        if (startupTimer) {
+          clearTimeout(startupTimer);
+          startupTimer = null;
+        }
+        res.status(200);
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Cache-Control', 'no-store');
+        res.socket?.setNoDelay(true);
+        res.flushHeaders();
+        res.write(firstChunk);
+        ff.stdout.pipe(res);
       });
 
       ff.on('exit', () => {
         unregister();
+        if (startupTimer) {
+          clearTimeout(startupTimer);
+          startupTimer = null;
+        }
+        if (!startedStreaming && !res.headersSent && !reqAbort.signal.aborted) {
+          const detail = stderrTail.trim() ? 'Video/ses akışı bu modda dönüştürülemedi.' : 'Video akışı başlatılamadı.';
+          res.status(502).json({error: detail});
+        } else if (startedStreaming && !res.writableEnded) {
+          res.end();
+        }
       });
 
       ff.on('error', () => {
         unregister();
+        if (startupTimer) {
+          clearTimeout(startupTimer);
+          startupTimer = null;
+        }
         if (!res.headersSent) {
           res.status(502).json({error: 'Video dönüştürme başlatılamadı.'});
         } else if (!res.writableEnded) {
           res.end();
         }
       });
-
-      ff.stdout.pipe(res);
     } catch (err) {
+      unregister();
+      if (reqAbort.signal.aborted) {
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Video akışı hazırlanamadı.';
       if (!res.headersSent) {
         res.status(502).json({error: message});

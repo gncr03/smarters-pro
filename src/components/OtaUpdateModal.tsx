@@ -359,6 +359,7 @@ export function OtaUpdateModal({
             <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
               {canDismiss && (
                 <button
+                  ref={!hasNewUpdate && !manualError ? primaryButtonRef : undefined}
                   type="button"
                   onClick={closeModal}
                   className="tv-focus px-4 py-2.5 rounded-xl bg-[#161616] hover:bg-white/10 border border-white/10 text-sm font-medium text-slate-300 transition-colors cursor-pointer"
@@ -367,7 +368,7 @@ export function OtaUpdateModal({
                 </button>
               )}
 
-              {activeRemote ? (
+              {hasNewUpdate && activeRemote ? (
                 <button
                   ref={primaryButtonRef}
                   type="button"
@@ -383,15 +384,11 @@ export function OtaUpdateModal({
                   ) : (
                     <>
                       <Download className="w-4 h-4 text-[#E5CDA0]" />
-                      {progressEvent.status === 'error'
-                        ? 'Tekrar Dene'
-                        : hasNewUpdate
-                          ? 'Şimdi Güncelle'
-                          : 'APK Yeniden İndir'}
+                      {progressEvent.status === 'error' ? 'Tekrar Dene' : 'Şimdi Güncelle'}
                     </>
                   )}
                 </button>
-              ) : (
+              ) : manualError ? (
                 <button
                   ref={primaryButtonRef}
                   type="button"
@@ -401,7 +398,7 @@ export function OtaUpdateModal({
                   <RefreshCw className="w-4 h-4 text-[#E5CDA0]" />
                   Tekrar Kontrol Et
                 </button>
-              )}
+              ) : null}
             </div>
           )}
         </div>

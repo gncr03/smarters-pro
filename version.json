@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "1.0.9",
+  "versionCode": 10,
+  "versionName": "1.0.10",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
-  "releaseNotes": "GncrTv logosu tam şeffaf hale getirildi ve açılış animasyonunun altındaki siyah zemin kaldırıldı."
+  "releaseNotes": "Canlı TV, film ve radyo yayınlarında takılma ve kopmaları azaltan tamponlama iyileştirmeleri, web tarayıcı film oynatma düzeltmeleri ve güncelleme ekranı sadeleştirmesi."
 }
