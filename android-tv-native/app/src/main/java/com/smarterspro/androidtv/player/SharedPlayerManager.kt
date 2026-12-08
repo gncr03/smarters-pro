@@ -86,8 +86,9 @@ class SharedPlayerManager(
         val trackSelector = DefaultTrackSelector(context.applicationContext).apply {
             setParameters(
                 buildUponParameters()
-                    .setForceLowestBitrate(false)
                     .setTunnelingEnabled(false)
+                    .setForceLowestBitrate(false)
+                    .build()
             )
         }
 

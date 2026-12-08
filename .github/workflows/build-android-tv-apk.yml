@@ -57,7 +57,14 @@ jobs:
       - name: Assemble Release APKs (R8 Minified, ShrinkResources, ABI Splits)
         working-directory: android-tv-native
         run: |
-          gradle assembleRelease --no-daemon -PAPP_VERSION_CODE="$APP_VERSION_CODE" -PAPP_VERSION_NAME="$APP_VERSION_NAME"
+          set -o pipefail
+          if ! gradle assembleRelease --no-daemon --stacktrace -PAPP_VERSION_CODE="$APP_VERSION_CODE" -PAPP_VERSION_NAME="$APP_VERSION_NAME" 2>&1 | tee gradle-build.log; then
+            echo "### Gradle Build Error Summary" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -E "e: |ERROR:|FAILURE:|Exception:|Missing class|Execution failed" gradle-build.log | tail -n 80 >> "$GITHUB_STEP_SUMMARY" || tail -n 80 gradle-build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Collect Split ABI & Universal Release APKs
         run: |

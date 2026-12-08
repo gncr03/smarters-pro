@@ -11,7 +11,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.network.XtreamApiClient
-import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.databinding.FragmentLiveTvBinding
 import com.smarterspro.androidtv.player.SharedPlayerManager
 import com.smarterspro.androidtv.ui.MainActivity

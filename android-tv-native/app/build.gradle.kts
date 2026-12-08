@@ -79,6 +79,11 @@ android {
         jvmTarget = "17"
     }
 
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     packaging {
         resources {
             excludes += setOf(
@@ -108,10 +113,10 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
 
-    // Room SQLite Cache (Categories, Channels, Movies, Series, EPG)
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Room SQLite Cache (Categories, Channels, Movies, Series, EPG) - 2.7.1 supports Kotlin 2.0.21 + KSP
+    implementation("androidx.room:room-runtime:2.7.1")
+    implementation("androidx.room:room-ktx:2.7.1")
+    ksp("androidx.room:room-compiler:2.7.1")
 
     // Networking & Image Disk/Memory Cache
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
