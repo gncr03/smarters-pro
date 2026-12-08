@@ -42,7 +42,7 @@ class OtaUpdateManager(
                     .header("Cache-Control", "no-cache")
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) continue
+                    if (!resp.isSuccessful) return@use
                     val text = resp.body?.string().orEmpty()
                     val json = JSONObject(text)
                     val code = json.optInt("versionCode", 0)
