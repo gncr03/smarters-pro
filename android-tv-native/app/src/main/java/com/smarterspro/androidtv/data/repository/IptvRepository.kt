@@ -7,6 +7,7 @@ import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
 import com.smarterspro.androidtv.data.db.SeriesDetailModel
 import com.smarterspro.androidtv.data.db.VodDetailModel
+import com.smarterspro.androidtv.data.network.MacActivePlaylist
 import com.smarterspro.androidtv.data.network.XtreamApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,6 +92,81 @@ class IptvRepository(
             }
             profile
         }
+
+    /**
+     * Syncs a playlist assigned to this device's MAC address from the Web MAC Panel.
+     * Uses lazy categories-first loading for Xtream so playback & startup stay instant.
+     */
+    suspend fun syncMacPlaylist(
+        macId: String,
+        playlist: MacActivePlaylist
+    ): ProfileEntity = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val profileId = "mac_${macId}_${playlist.id}"
+        val isM3u = playlist.type == "m3u_url"
+
+        val profile = ProfileEntity(
+            id = profileId,
+            name = playlist.name.ifBlank { "MAC Listesi" },
+            type = if (isM3u) "m3u" else "xtream",
+            serverUrl = if (isM3u) "" else playlist.serverUrl.trim(),
+            username = if (isM3u) "" else playlist.username.trim(),
+            password = if (isM3u) "" else playlist.password.trim(),
+            m3uUrl = if (isM3u) playlist.m3uUrl.trim() else "",
+            isActive = true,
+            updatedAt = now
+        )
+
+        // Remove stale MAC profiles for this MAC so only the current panel playlist remains
+        val existingProfiles = db.profileDao().getAll()
+        for (old in existingProfiles) {
+            if (old.id.startsWith("mac_")) {
+                clearProfileMediaCache(old.id)
+                if (old.id != profileId) {
+                    db.profileDao().deleteById(old.id)
+                }
+            }
+        }
+
+        if (!isM3u) {
+            api.authenticateXtream(profile)
+            db.profileDao().clearActive()
+            db.profileDao().upsert(profile)
+            syncCategoriesForType(profile, "live")
+            syncCategoriesForType(profile, "vod")
+            syncCategoriesForType(profile, "series")
+        } else {
+            val (categories, items) = api.fetchAndParseM3u(profile)
+            db.profileDao().clearActive()
+            db.profileDao().upsert(profile)
+            if (categories.isNotEmpty()) {
+                db.categoryDao().insertAll(categories)
+            }
+            if (items.isNotEmpty()) {
+                items.chunked(500).forEach { batch ->
+                    db.mediaItemDao().insertAll(batch)
+                }
+            }
+        }
+        profile
+    }
+
+    suspend fun removeAllMacProfiles(): Unit = withContext(Dispatchers.IO) {
+        val existing = db.profileDao().getAll()
+        for (p in existing) {
+            if (p.id.startsWith("mac_")) {
+                clearProfileMediaCache(p.id)
+                db.profileDao().deleteById(p.id)
+            }
+        }
+    }
+
+    private suspend fun clearProfileMediaCache(profileId: String) {
+        for (type in listOf("live", "vod", "series")) {
+            db.categoryDao().deleteForType(profileId, type)
+            db.mediaItemDao().deleteAllForType(profileId, type)
+        }
+    }
 
     suspend fun getCategories(
         profile: ProfileEntity,

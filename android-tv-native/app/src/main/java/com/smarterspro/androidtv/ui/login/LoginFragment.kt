@@ -52,8 +52,51 @@ class LoginFragment : Fragment() {
         binding.btnModeM3u.setOnClickListener { setMode(true) }
         binding.btnLoginSubmit.setOnClickListener { submitLogin() }
 
+        setupMacCard()
         setMode(false)
         loadProfiles()
+    }
+
+    private fun setupMacCard() {
+        val identity = mainActivity.app.macManager.getDeviceIdentity()
+        binding.tvDeviceMac.text = identity.macAddress
+        binding.tvMacPanelStatus.text = mainActivity.lastMacStatusMessage
+
+        binding.btnSyncMacPanel.setOnClickListener {
+            binding.tvMacPanelStatus.text = "MAC Paneli kontrol ediliyor..."
+            mainActivity.triggerMacSyncNow(forceReload = true)
+        }
+
+        binding.btnToggleEditMac.setOnClickListener {
+            val showing = binding.macEditRow.visibility == View.VISIBLE
+            binding.macEditRow.visibility = if (showing) View.GONE else View.VISIBLE
+            if (!showing) {
+                binding.etCustomMac.setText(mainActivity.app.macManager.getDeviceIdentity().macAddress)
+                binding.etCustomMac.requestFocus()
+            }
+        }
+
+        binding.btnSaveCustomMac.setOnClickListener {
+            val raw = binding.etCustomMac.text?.toString().orEmpty().trim()
+            val updated = mainActivity.app.macManager.setCustomMacAddress(raw)
+            if (updated == null) {
+                binding.tvMacPanelStatus.text = "Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55)."
+                return@setOnClickListener
+            }
+            mainActivity.app.macManager.clearLastSyncedSignature()
+            binding.tvDeviceMac.text = updated.macAddress
+            binding.macEditRow.visibility = View.GONE
+            binding.tvMacPanelStatus.text = "MAC kaydedildi. Panelden çalma listesi çekiliyor..."
+            mainActivity.triggerMacSyncNow(forceReload = true)
+        }
+    }
+
+    fun updateMacStatus(message: String) {
+        _binding?.tvMacPanelStatus?.text = message
+        _binding?.tvDeviceMac?.text = mainActivity.app.macManager.getDeviceIdentity().macAddress
+        if (_binding != null) {
+            loadProfiles()
+        }
     }
 
     private fun setMode(m3u: Boolean) {

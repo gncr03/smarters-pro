@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,10 +8,21 @@ plugins {
 
 val appVersionCode: Int = (project.findProperty("APP_VERSION_CODE") as String?)?.toIntOrNull()
     ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-    ?: 11
+    ?: 12
 val appVersionName: String = (project.findProperty("APP_VERSION_NAME") as String?)
     ?: System.getenv("APP_VERSION_NAME")
-    ?: "2.0.0"
+    ?: "2.1.0"
+
+val firebaseCfgFile = rootProject.file("../firebase-applet-config.json")
+@Suppress("UNCHECKED_CAST")
+val firebaseCfg: Map<String, Any?> = if (firebaseCfgFile.exists()) {
+    JsonSlurper().parseText(firebaseCfgFile.readText()) as Map<String, Any?>
+} else {
+    emptyMap()
+}
+val fbProjectId = (firebaseCfg["projectId"] as? String).orEmpty()
+val fbDatabaseId = (firebaseCfg["firestoreDatabaseId"] as? String).orEmpty()
+val fbApiKey = (firebaseCfg["apiKey"] as? String).orEmpty()
 
 android {
     namespace = "com.smarterspro.androidtv"
@@ -22,6 +35,9 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         vectorDrawables.useSupportLibrary = true
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$fbProjectId\"")
+        buildConfigField("String", "FIREBASE_DB_ID", "\"$fbDatabaseId\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$fbApiKey\"")
     }
 
     signingConfigs {

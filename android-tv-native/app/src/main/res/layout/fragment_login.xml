@@ -6,37 +6,155 @@
     android:orientation="horizontal"
     android:padding="24dp">
 
-    <!-- Left: Saved Accounts RecyclerView -->
+    <!-- Left: Device MAC Panel Card + Saved Accounts RecyclerView -->
     <LinearLayout
-        android:layout_width="320dp"
+        android:layout_width="370dp"
         android:layout_height="match_parent"
         android:layout_marginEnd="20dp"
         android:background="@color/tv_surface"
         android:orientation="vertical"
         android:padding="16dp">
 
+        <!-- MAC Address & Web Panel Sync Box -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/tv_surface_elevated"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="CİHAZ MAC ADRESİ (PANEL BAĞLANTISI)"
+                android:textColor="@color/tv_text_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDeviceMac"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:text="00:00:00:00:00:00"
+                android:textColor="@color/tv_gold"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvMacPanelStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Web MAC Panelinden bu adrese liste eklediğinizde otomatik yüklenir."
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnSyncMacPanel"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tv_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="Panelden Yenile"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnToggleEditMac"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_tv_focus_border"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="MAC Gir"
+                    android:textColor="@color/tv_gold_light"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Optional Inline Custom MAC Input -->
+            <LinearLayout
+                android:id="@+id/macEditRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <EditText
+                    android:id="@+id/etCustomMac"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tv_input"
+                    android:fontFamily="monospace"
+                    android:hint="AA:BB:CC:DD:EE:FF"
+                    android:imeOptions="actionDone"
+                    android:inputType="textCapCharacters|textNoSuggestions"
+                    android:maxLength="17"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/tv_text_primary"
+                    android:textColorHint="@color/tv_text_muted"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnSaveCustomMac"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:background="@drawable/bg_tv_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="Kaydet"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
             android:text="Kayıtlı Hesaplar"
             android:textColor="@color/tv_gold"
-            android:textSize="16sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvNoProfiles"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="Henüz kayıtlı hesap yok. Sağdan Xtream Codes veya M3U ekleyin."
+            android:layout_marginTop="8dp"
+            android:text="Henüz kayıtlı hesap yok. MAC Panelinden liste tanımlayın veya sağdan manuel ekleyin."
             android:textColor="@color/tv_text_muted"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvProfiles"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:layout_weight="1" />
     </LinearLayout>
 

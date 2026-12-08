@@ -12,6 +12,7 @@ import com.smarterspro.androidtv.GncrTvApp
 import com.smarterspro.androidtv.R
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
+import com.smarterspro.androidtv.data.network.MacFetchResult
 import com.smarterspro.androidtv.databinding.ActivityMainBinding
 import com.smarterspro.androidtv.player.SharedPlayerManager
 import com.smarterspro.androidtv.ui.live.LiveTvFragment
@@ -20,6 +21,8 @@ import com.smarterspro.androidtv.ui.movies.MoviesFragment
 import com.smarterspro.androidtv.ui.ota.OtaUpdateDialogFragment
 import com.smarterspro.androidtv.ui.series.SeriesFragment
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,6 +50,12 @@ class MainActivity : AppCompatActivity() {
         binding.fullscreenOsd.visibility = View.GONE
     }
     private var fullscreenEpgJob: Job? = null
+    private var macSyncLoopJob: Job? = null
+    private var isMacSyncing: Boolean = false
+    var lastMacStatusMessage: String =
+        "Web MAC Panelinden bu adrese liste eklediğinizde otomatik yüklenir."
+        private set
+
     private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +67,11 @@ class MainActivity : AppCompatActivity() {
         setupFullscreenControls()
         loadInitialProfile()
         runSilentOtaCheck()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startMacSyncLoop()
     }
 
     private fun setupTopNav() {
@@ -112,7 +126,131 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateHeaderAccountLabel() {
-        binding.tvActiveAccount.text = activeProfile?.name.orEmpty()
+        val label = activeProfile?.name
+        binding.tvActiveAccount.text = if (!label.isNullOrBlank()) {
+            label
+        } else {
+            "MAC: ${app.macManager.getDeviceIdentity().macAddress}"
+        }
+    }
+
+    /**
+     * Lightweight background MAC panel polling (15s interval while app is visible).
+     * Runs strictly on Dispatchers.IO via OkHttp REST; zero impact on ExoPlayer or D-Pad navigation.
+     */
+    private fun startMacSyncLoop() {
+        macSyncLoopJob?.cancel()
+        macSyncLoopJob = lifecycleScope.launch {
+            while (isActive) {
+                performMacSync(forceReload = false)
+                delay(15_000L)
+            }
+        }
+    }
+
+    fun triggerMacSyncNow(forceReload: Boolean = true) {
+        lifecycleScope.launch {
+            performMacSync(forceReload = forceReload)
+        }
+    }
+
+    private suspend fun performMacSync(forceReload: Boolean) {
+        if (isMacSyncing) return
+        isMacSyncing = true
+        try {
+            val identity = app.macManager.getDeviceIdentity()
+            when (val result = app.macManager.fetchMacDevice(identity.macId)) {
+                is MacFetchResult.NotRegistered -> {
+                    publishMacStatus("Bu MAC henüz panele eklenmemiş. Web MAC Panelinden bu adresi ekleyebilirsiniz.")
+                    revokeActiveMacProfileIfNeeded("MAC adresi panelden silindiği için yayın kapatıldı.")
+                }
+
+                is MacFetchResult.Error -> {
+                    if (forceReload) {
+                        publishMacStatus("Panel kontrol edilemedi: ${result.message}")
+                    }
+                }
+
+                is MacFetchResult.Found -> {
+                    val dev = result.device
+                    val pl = dev.activePlaylist
+                    if (dev.status == "suspended") {
+                        publishMacStatus("Bu MAC adresi yönetim panelinden askıya alındı.")
+                        revokeActiveMacProfileIfNeeded("Bu MAC adresi yönetim panelinden askıya alındığı için yayın kapatıldı.")
+                        return
+                    }
+
+                    if (pl == null) {
+                        publishMacStatus("MAC kayıtlı (${dev.label}), panelden çalma listesi atanması bekleniyor.")
+                        revokeActiveMacProfileIfNeeded("MAC adresine tanımlı çalma listesi panelden kaldırıldı.")
+                        return
+                    }
+
+                    val expectedProfileId = "mac_${dev.macId}_${pl.id}"
+                    val currentSig = dev.signature()
+                    val lastSig = app.macManager.getLastSyncedSignature()
+                    val currentActive = activeProfile ?: app.repository.getActiveProfile()
+
+                    // Never hijack an active manual (non-MAC) session unless user explicitly clicked "Panelden Yenile"
+                    val isManualSession = currentActive != null && !currentActive.id.startsWith("mac_")
+                    if (isManualSession && !forceReload) {
+                        publishMacStatus("Panelde aktif liste var: ${pl.name}")
+                        return
+                    }
+
+                    // Already synced and active with identical credentials — zero work needed!
+                    if (!forceReload &&
+                        currentSig == lastSig &&
+                        currentActive?.id == expectedProfileId
+                    ) {
+                        publishMacStatus("Panel senkronize: ${pl.name}")
+                        return
+                    }
+
+                    publishMacStatus("Panel listesi yükleniyor: ${pl.name}...")
+                    try {
+                        val syncedProfile = app.repository.syncMacPlaylist(dev.macId, pl)
+                        app.macManager.setLastSyncedSignature(currentSig)
+                        publishMacStatus("Panel aktif: ${pl.name}")
+                        if (!isFinishing) {
+                            if (isFullscreenOpen) closeFullscreenPlayer()
+                            onProfileActivated(syncedProfile)
+                        }
+                    } catch (e: Exception) {
+                        publishMacStatus("Panel listesi açılamadı: ${e.message ?: "Bilgileri kontrol edin"}")
+                    }
+                }
+            }
+        } finally {
+            isMacSyncing = false
+        }
+    }
+
+    private suspend fun revokeActiveMacProfileIfNeeded(reason: String) {
+        val current = activeProfile
+        if (current != null && current.id.startsWith("mac_")) {
+            app.macManager.clearLastSyncedSignature()
+            app.repository.removeAllMacProfiles()
+            activeProfile = null
+            updateHeaderAccountLabel()
+            if (isFullscreenOpen) {
+                closeFullscreenPlayer()
+            }
+            app.playerManager.attachToView(null)
+            app.playerManager.stopPlayback()
+            publishMacStatus(reason)
+            if (currentTab != TAB_LOGIN) {
+                switchTab(TAB_LOGIN)
+            }
+        }
+    }
+
+    private fun publishMacStatus(message: String) {
+        lastMacStatusMessage = message
+        val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+        if (current is LoginFragment) {
+            current.updateMacStatus(message)
+        }
     }
 
     fun switchTab(tab: String) {
@@ -336,6 +474,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        macSyncLoopJob?.cancel()
         app.playerManager.player.pause()
     }
 
