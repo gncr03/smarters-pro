@@ -113,7 +113,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
 
-    // Room SQLite Cache (Categories, Channels, Movies, Series, EPG) - 2.7.1 supports Kotlin 2.0.21 + KSP
+    // Room SQLite Cache (Categories, Channels, Movies, Series, EPG) - 2.7.1 with Kotlin 2.1.10 + KSP
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
     ksp("androidx.room:room-compiler:2.7.1")

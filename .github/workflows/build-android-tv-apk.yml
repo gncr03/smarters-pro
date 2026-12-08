@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -61,8 +61,11 @@ jobs:
           if ! gradle assembleRelease --no-daemon --stacktrace -PAPP_VERSION_CODE="$APP_VERSION_CODE" -PAPP_VERSION_NAME="$APP_VERSION_NAME" 2>&1 | tee gradle-build.log; then
             echo "### Gradle Build Error Summary" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |ERROR:|FAILURE:|Exception:|Missing class|Execution failed" gradle-build.log | tail -n 80 >> "$GITHUB_STEP_SUMMARY" || tail -n 80 gradle-build.log >> "$GITHUB_STEP_SUMMARY"
+            grep -E "e: |ERROR:|FAILURE:|Exception:|Missing class|Execution failed|incompatible version" gradle-build.log | tail -n 80 | tee /tmp/gradle-err.txt >> "$GITHUB_STEP_SUMMARY" || tail -n 80 gradle-build.log | tee /tmp/gradle-err.txt >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < <(head -n 15 /tmp/gradle-err.txt)
             exit 1
           fi
 
