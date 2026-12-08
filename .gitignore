@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+android-tv-native/.gradle/
+android-tv-native/build/
+android-tv-native/app/build/
+android-tv-native/app/release.keystore
+android-tv-native/local.properties
+

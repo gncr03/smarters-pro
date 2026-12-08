@@ -1,0 +1,107 @@
+package com.smarterspro.androidtv.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
+@Dao
+interface ProfileDao {
+    @Query("SELECT * FROM profiles ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<ProfileEntity>
+
+    @Query("SELECT * FROM profiles WHERE isActive = 1 LIMIT 1")
+    suspend fun getActive(): ProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: ProfileEntity)
+
+    @Query("UPDATE profiles SET isActive = 0")
+    suspend fun clearActive()
+
+    @Query("UPDATE profiles SET isActive = 1, updatedAt = :now WHERE id = :id")
+    suspend fun markActive(id: String, now: Long)
+
+    @Query("DELETE FROM profiles WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface CategoryDao {
+    @Query(
+        "SELECT * FROM categories WHERE profileId = :profileId AND mediaType = :mediaType ORDER BY sortOrder ASC"
+    )
+    suspend fun getCategories(profileId: String, mediaType: String): List<CategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<CategoryEntity>)
+
+    @Query("DELETE FROM categories WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun deleteForType(profileId: String, mediaType: String)
+}
+
+@Dao
+interface MediaItemDao {
+    @Query(
+        "SELECT * FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType AND categoryId = :categoryId ORDER BY sortOrder ASC LIMIT :limit OFFSET :offset"
+    )
+    suspend fun getPageByCategory(
+        profileId: String,
+        mediaType: String,
+        categoryId: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        "SELECT * FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType ORDER BY sortOrder ASC LIMIT :limit OFFSET :offset"
+    )
+    suspend fun getPageAll(
+        profileId: String,
+        mediaType: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        "SELECT COUNT(*) FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType AND categoryId = :categoryId"
+    )
+    suspend fun countByCategory(profileId: String, mediaType: String, categoryId: String): Int
+
+    @Query("SELECT COUNT(*) FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun countAll(profileId: String, mediaType: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<MediaItemEntity>)
+
+    @Query(
+        "DELETE FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType AND categoryId = :categoryId"
+    )
+    suspend fun deleteCategoryItems(profileId: String, mediaType: String, categoryId: String)
+
+    @Query("DELETE FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun deleteAllForType(profileId: String, mediaType: String)
+}
+
+@Dao
+interface EpgDao {
+    @Query(
+        "SELECT * FROM epg_programs WHERE profileId = :profileId AND streamId = :streamId AND endMs > :nowMs ORDER BY startMs ASC LIMIT 4"
+    )
+    suspend fun getUpcomingForChannel(
+        profileId: String,
+        streamId: String,
+        nowMs: Long
+    ): List<EpgEntity>
+
+    @Query(
+        "SELECT MAX(fetchedAt) FROM epg_programs WHERE profileId = :profileId AND streamId = :streamId"
+    )
+    suspend fun getLastFetchedAt(profileId: String, streamId: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<EpgEntity>)
+
+    @Query("DELETE FROM epg_programs WHERE endMs < :cutoffMs")
+    suspend fun pruneExpired(cutoffMs: Long)
+}

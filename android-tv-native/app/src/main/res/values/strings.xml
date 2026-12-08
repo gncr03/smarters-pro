@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GncrTv</string>
+    <string name="nav_live_tv">Canlı TV</string>
+    <string name="nav_movies">Filmler</string>
+    <string name="nav_series">Diziler</string>
+    <string name="nav_accounts">Hesaplar</string>
+    <string name="nav_update">Güncelle</string>
+    <string name="categories_title">Kategoriler</string>
+    <string name="channels_title">Kanallar</string>
+    <string name="epg_loading">Yayın akışı yükleniyor...</string>
+    <string name="epg_empty">Bu kanal için program bilgisi bulunamadı.</string>
+    <string name="loading">Yükleniyor...</string>
+    <string name="no_items">İçerik bulunamadı.</string>
+    <string name="all_category">Tümü</string>
+    <string name="fullscreen_hint">Tam ekran için tekrar OK tuşuna basın</string>
+    <string name="play_movie">Filmi Başlat</string>
+    <string name="close">Kapat</string>
+    <string name="retry">Yeniden Dene</string>
+</resources>

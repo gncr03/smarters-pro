@@ -48,12 +48,19 @@
   background: rgba(163, 163, 163, 0.65);
 }
 
-/* High-visibility eye-friendly Android TV 10-foot D-Pad remote focus highlight */
+/* Instant 0ms border-only focus highlight (zero fade/scale animation) */
+.tv-focus,
+button,
+[role="button"] {
+  transition-duration: 0ms !important;
+}
+
 .tv-focus:focus-visible,
 button:focus-visible,
 [role="button"]:focus-visible {
   outline: 3px solid #D4B47C;
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px rgba(212, 180, 124, 0.24);
+  box-shadow: none;
+  transform: none !important;
   z-index: 15;
 }

@@ -1,6 +1,10 @@
 {
-  "versionCode": 10,
-  "versionName": "1.0.10",
+  "versionCode": 11,
+  "versionName": "2.0.0",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
-  "releaseNotes": "Canlı TV, film ve radyo yayınlarında takılma ve kopmaları azaltan tamponlama iyileştirmeleri, web tarayıcı film oynatma düzeltmeleri ve güncelleme ekranı sadeleştirmesi."
+  "apkUrls": {
+    "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
+    "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
+  },
+  "releaseNotes": "Tamamen Native Kotlin Android TV mimarisine geçildi: Media3 ExoPlayer donanımsal çözme, 300ms altı kanal geçişi, 0ms D-Pad kumanda tepkisi, 50'şerli sayfalama ve Room SQLite EPG önbelleği."
 }

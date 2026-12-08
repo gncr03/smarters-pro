@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GncrTv" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/tv_black</item>
+        <item name="android:colorBackground">@color/tv_black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="colorPrimary">@color/tv_teal_primary</item>
+        <item name="colorPrimaryDark">@color/tv_black</item>
+        <item name="colorAccent">@color/tv_gold</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+    </style>
+</resources>

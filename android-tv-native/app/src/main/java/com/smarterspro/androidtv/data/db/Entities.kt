@@ -1,0 +1,93 @@
+package com.smarterspro.androidtv.data.db
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "profiles")
+data class ProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val type: String, // "xtream" | "m3u"
+    val serverUrl: String,
+    val username: String,
+    val password: String,
+    val m3uUrl: String,
+    val isActive: Boolean,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "categories",
+    primaryKeys = ["profileId", "mediaType", "categoryId"],
+    indices = [Index(value = ["profileId", "mediaType", "sortOrder"])]
+)
+data class CategoryEntity(
+    val profileId: String,
+    val mediaType: String, // "live" | "vod" | "series"
+    val categoryId: String,
+    val categoryName: String,
+    val sortOrder: Int
+)
+
+@Entity(
+    tableName = "media_items",
+    primaryKeys = ["profileId", "mediaType", "streamId"],
+    indices = [
+        Index(value = ["profileId", "mediaType", "categoryId", "sortOrder"]),
+        Index(value = ["profileId", "mediaType", "sortOrder"])
+    ]
+)
+data class MediaItemEntity(
+    val profileId: String,
+    val mediaType: String, // "live" | "vod" | "series"
+    val streamId: String,
+    val categoryId: String,
+    val num: Int,
+    val name: String,
+    val streamUrl: String,
+    val logoUrl: String,
+    val rating: String,
+    val containerExtension: String,
+    val epgChannelId: String,
+    val plot: String,
+    val releaseYear: String,
+    val sortOrder: Int
+)
+
+@Entity(
+    tableName = "epg_programs",
+    primaryKeys = ["profileId", "streamId", "startMs"],
+    indices = [Index(value = ["profileId", "streamId", "endMs"])]
+)
+data class EpgEntity(
+    val profileId: String,
+    val streamId: String,
+    val title: String,
+    val description: String,
+    val startMs: Long,
+    val endMs: Long,
+    val fetchedAt: Long
+)
+
+data class SeriesEpisodeModel(
+    val id: String,
+    val seasonNum: Int,
+    val episodeNum: Int,
+    val title: String,
+    val streamUrl: String,
+    val duration: String
+)
+
+data class SeriesDetailModel(
+    val plot: String,
+    val episodes: List<SeriesEpisodeModel>
+)
+
+data class VodDetailModel(
+    val plot: String,
+    val genre: String,
+    val year: String,
+    val duration: String,
+    val rating: String
+)
