@@ -105,3 +105,54 @@ interface EpgDao {
     @Query("DELETE FROM epg_programs WHERE endMs < :cutoffMs")
     suspend fun pruneExpired(cutoffMs: Long)
 }
+
+@Dao
+interface FavoriteDao {
+    @Query("SELECT streamId FROM favorites WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun getFavoriteIds(profileId: String, mediaType: String): List<String>
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM favorites WHERE profileId = :profileId AND mediaType = :mediaType AND streamId = :streamId)"
+    )
+    suspend fun isFavorite(profileId: String, mediaType: String, streamId: String): Boolean
+
+    @Query(
+        """
+        SELECT m.* FROM media_items m
+        INNER JOIN favorites f
+            ON m.profileId = f.profileId
+            AND m.mediaType = f.mediaType
+            AND m.streamId = f.streamId
+        WHERE f.profileId = :profileId AND f.mediaType = :mediaType
+        ORDER BY f.addedAt DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun getFavoriteItemsPage(
+        profileId: String,
+        mediaType: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM media_items m
+        INNER JOIN favorites f
+            ON m.profileId = f.profileId
+            AND m.mediaType = f.mediaType
+            AND m.streamId = f.streamId
+        WHERE f.profileId = :profileId AND f.mediaType = :mediaType
+        """
+    )
+    suspend fun countFavoriteItems(profileId: String, mediaType: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(favorite: FavoriteEntity)
+
+    @Query("DELETE FROM favorites WHERE profileId = :profileId AND mediaType = :mediaType AND streamId = :streamId")
+    suspend fun delete(profileId: String, mediaType: String, streamId: String)
+
+    @Query("DELETE FROM favorites WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: String)
+}

@@ -70,6 +70,18 @@ data class EpgEntity(
     val fetchedAt: Long
 )
 
+@Entity(
+    tableName = "favorites",
+    primaryKeys = ["profileId", "mediaType", "streamId"],
+    indices = [Index(value = ["profileId", "mediaType", "addedAt"])]
+)
+data class FavoriteEntity(
+    val profileId: String,
+    val mediaType: String,
+    val streamId: String,
+    val addedAt: Long
+)
+
 data class SeriesEpisodeModel(
     val id: String,
     val seasonNum: Int,

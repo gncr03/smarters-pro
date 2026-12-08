@@ -3,6 +3,7 @@ package com.smarterspro.androidtv.data.repository
 import com.smarterspro.androidtv.data.db.AppDatabase
 import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.EpgEntity
+import com.smarterspro.androidtv.data.db.FavoriteEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
 import com.smarterspro.androidtv.data.db.SeriesDetailModel
@@ -19,6 +20,7 @@ class IptvRepository(
 ) {
     companion object {
         const val PAGE_SIZE = 50
+        const val FAVORITES_CATEGORY_ID = "__FAVORITES__"
         private const val EPG_CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours SQLite EPG cache
     }
 
@@ -201,15 +203,23 @@ class IptvRepository(
 
     /**
      * Loads a single page (50 items) from Room SQLite. If the selected category hasn't been
-     * downloaded yet, fetches ONLY that category lazily in background IO coroutine and caches it.
+     * downloaded yet (or forceRefresh is true), fetches ONLY that category lazily in background IO coroutine.
      */
     suspend fun loadCategoryPage(
         profile: ProfileEntity,
         mediaType: String,
         categoryId: String,
-        pageIndex: Int
+        pageIndex: Int,
+        forceRefresh: Boolean = false
     ): Pair<List<MediaItemEntity>, Int> = withContext(Dispatchers.IO) {
         val offset = pageIndex * PAGE_SIZE
+
+        if (categoryId == FAVORITES_CATEGORY_ID) {
+            val totalFavs = db.favoriteDao().countFavoriteItems(profile.id, mediaType)
+            val favItems = db.favoriteDao().getFavoriteItemsPage(profile.id, mediaType, PAGE_SIZE, offset)
+            return@withContext Pair(favItems, totalFavs)
+        }
+
         val isAll = categoryId == XtreamApiClient.ALL_CATEGORY_ID
         var total = if (isAll) {
             db.mediaItemDao().countAll(profile.id, mediaType)
@@ -217,7 +227,7 @@ class IptvRepository(
             db.mediaItemDao().countByCategory(profile.id, mediaType, categoryId)
         }
 
-        if (total == 0 && pageIndex == 0 && profile.type == "xtream") {
+        if ((total == 0 || forceRefresh) && pageIndex == 0 && profile.type == "xtream") {
             val remote = api.fetchCategoryItems(profile, mediaType, categoryId)
             if (remote.isNotEmpty()) {
                 if (isAll) {
@@ -238,6 +248,47 @@ class IptvRepository(
             db.mediaItemDao().getPageByCategory(profile.id, mediaType, categoryId, PAGE_SIZE, offset)
         }
         Pair(pageItems, total)
+    }
+
+    suspend fun getFavoriteIds(profileId: String, mediaType: String): Set<String> =
+        withContext(Dispatchers.IO) {
+            db.favoriteDao().getFavoriteIds(profileId, mediaType).toHashSet()
+        }
+
+    suspend fun toggleFavorite(
+        profileId: String,
+        mediaType: String,
+        streamId: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val exists = db.favoriteDao().isFavorite(profileId, mediaType, streamId)
+        if (exists) {
+            db.favoriteDao().delete(profileId, mediaType, streamId)
+            false
+        } else {
+            db.favoriteDao().upsert(
+                FavoriteEntity(
+                    profileId = profileId,
+                    mediaType = mediaType,
+                    streamId = streamId,
+                    addedAt = System.currentTimeMillis()
+                )
+            )
+            true
+        }
+    }
+
+    suspend fun refreshM3uProfile(profile: ProfileEntity): Unit = withContext(Dispatchers.IO) {
+        if (profile.type != "m3u" || profile.m3uUrl.isBlank()) return@withContext
+        val (categories, items) = api.fetchAndParseM3u(profile)
+        clearProfileMediaCache(profile.id)
+        if (categories.isNotEmpty()) {
+            db.categoryDao().insertAll(categories)
+        }
+        if (items.isNotEmpty()) {
+            items.chunked(500).forEach { batch ->
+                db.mediaItemDao().insertAll(batch)
+            }
+        }
     }
 
     /**

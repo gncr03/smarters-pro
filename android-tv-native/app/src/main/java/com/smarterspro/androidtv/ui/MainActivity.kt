@@ -78,10 +78,35 @@ class MainActivity : AppCompatActivity() {
         binding.tabLiveTv.setOnClickListener { switchTab(TAB_LIVE) }
         binding.tabMovies.setOnClickListener { switchTab(TAB_MOVIES) }
         binding.tabSeries.setOnClickListener { switchTab(TAB_SERIES) }
+        binding.tabRefresh.setOnClickListener { handleTopRefresh() }
         binding.tabAccounts.setOnClickListener { switchTab(TAB_LOGIN) }
         binding.tabUpdate.setOnClickListener {
             OtaUpdateDialogFragment.newInstance(autoTriggered = false)
                 .show(supportFragmentManager, "ota_dialog")
+        }
+    }
+
+    private fun handleTopRefresh() {
+        binding.tabRefresh.isEnabled = false
+        binding.tabRefresh.text = "Yenileniyor..."
+        lifecycleScope.launch {
+            try {
+                val profile = activeProfile
+                if (profile != null && profile.type == "m3u") {
+                    app.repository.refreshM3uProfile(profile)
+                }
+                val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+                if (current is RefreshableScreen) {
+                    current.refreshFromServer()
+                } else {
+                    performMacSync(forceReload = true)
+                }
+            } catch (_: Exception) {
+                // Keep existing cached view on transient network error
+            } finally {
+                binding.tabRefresh.text = "↻ Yenile"
+                binding.tabRefresh.isEnabled = true
+            }
         }
     }
 
@@ -304,13 +329,19 @@ class MainActivity : AppCompatActivity() {
         channelIndex: Int = -1,
         onExitReattach: (() -> Unit)? = null
     ) {
+        if (isFullscreenOpen) return
         isFullscreenOpen = true
         fullscreenIsLive = isLive
         fullscreenChannelList = channelList
         fullscreenChannelIndex = channelIndex
         fullscreenOnExitReattach = onExitReattach
 
+        // Detach preview surface first, then hide mainShell (and its preview SurfaceView)
+        // completely so SurfaceFlinger destroys the small preview surface before fullscreen renders.
+        app.playerManager.attachToView(null)
+        binding.mainShell.visibility = View.GONE
         binding.fullscreenErrorBox.visibility = View.GONE
+        binding.fullscreenPlayerView.visibility = View.VISIBLE
         binding.fullscreenPlayerContainer.visibility = View.VISIBLE
         binding.osdTitle.text = title
         binding.osdSubtitle.text = subtitle
@@ -353,16 +384,19 @@ class MainActivity : AppCompatActivity() {
         isFullscreenOpen = false
         fullscreenEpgJob?.cancel()
         osdHandler.removeCallbacks(hideOsdRunnable)
+
+        app.playerManager.attachToView(null)
+        binding.fullscreenPlayerView.visibility = View.GONE
         binding.fullscreenPlayerContainer.visibility = View.GONE
         binding.fullscreenErrorBox.visibility = View.GONE
         binding.fullscreenSpinner.visibility = View.GONE
+        binding.mainShell.visibility = View.VISIBLE
 
         val reattach = fullscreenOnExitReattach
         fullscreenOnExitReattach = null
         if (reattach != null) {
             reattach.invoke()
         } else {
-            app.playerManager.attachToView(null)
             app.playerManager.stopPlayback()
         }
     }
@@ -480,6 +514,10 @@ class MainActivity : AppCompatActivity() {
 
     interface BackPressHandler {
         fun onTvBackPressed(): Boolean
+    }
+
+    interface RefreshableScreen {
+        suspend fun refreshFromServer()
     }
 
     companion object {

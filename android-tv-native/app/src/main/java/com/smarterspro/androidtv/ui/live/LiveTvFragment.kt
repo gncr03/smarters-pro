@@ -1,6 +1,7 @@
 package com.smarterspro.androidtv.ui.live
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.network.XtreamApiClient
+import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.databinding.FragmentLiveTvBinding
 import com.smarterspro.androidtv.player.SharedPlayerManager
 import com.smarterspro.androidtv.ui.MainActivity
@@ -22,7 +24,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class LiveTvFragment : Fragment() {
+class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
 
     private var _binding: FragmentLiveTvBinding? = null
     private val binding get() = _binding!!
@@ -33,11 +35,16 @@ class LiveTvFragment : Fragment() {
     private lateinit var channelAdapter: ChannelAdapter
 
     private val loadedChannels = ArrayList<MediaItemEntity>()
+    private val favoriteIds = HashSet<String>()
     private var selectedCategoryId: String = ""
     private var currentPage: Int = 0
     private var totalInCategory: Int = 0
     private var isLoadingPage: Boolean = false
     private var playingChannel: MediaItemEntity? = null
+    private var focusedOrActiveChannel: MediaItemEntity? = null
+
+    private var lastClickedStreamId: String = ""
+    private var lastClickedTimeMs: Long = 0L
 
     private var pageLoadJob: Job? = null
     private var epgJob: Job? = null
@@ -56,12 +63,12 @@ class LiveTvFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         setupRecyclerViews()
         setupPreviewPlayer()
-        loadCategoriesFirst()
+        loadFavoritesAndCategories(forceRefresh = false)
     }
 
     private fun setupRecyclerViews() {
         categoryAdapter = CategoryAdapter { category ->
-            selectCategory(category)
+            selectCategory(category, forceRefresh = false)
         }
         binding.rvLiveCategories.apply {
             layoutManager = LinearLayoutManager(requireContext())
@@ -75,7 +82,12 @@ class LiveTvFragment : Fragment() {
             onClick = { channel, position ->
                 handleChannelClicked(channel, position)
             },
+            onLongClick = { channel, _ ->
+                toggleFavoriteForChannel(channel)
+            },
             onFocused = { channel, position ->
+                focusedOrActiveChannel = channel
+                updateFavoriteButtonUi(channel)
                 // 0ms debounce: load Room-cached EPG in background & prefetch next 50 items near bottom
                 loadEpgInBackground(channel)
                 if (position >= loadedChannels.size - 12) {
@@ -109,6 +121,12 @@ class LiveTvFragment : Fragment() {
             val idx = loadedChannels.indexOfFirst { it.streamId == ch.streamId }.coerceAtLeast(0)
             openFullscreenFromPreview(ch, idx)
         }
+        binding.btnToggleFavorite.setOnClickListener {
+            val target = playingChannel ?: focusedOrActiveChannel ?: loadedChannels.firstOrNull()
+            if (target != null) {
+                toggleFavoriteForChannel(target)
+            }
+        }
     }
 
     private fun attachPreviewCallback() {
@@ -127,18 +145,34 @@ class LiveTvFragment : Fragment() {
                 _binding?.previewSpinner?.visibility = View.GONE
             }
         })
+        binding.livePreviewPlayerView.visibility = View.VISIBLE
         playerManager.attachToView(binding.livePreviewPlayerView)
     }
 
     /**
-     * Step 1 at startup: Load ONLY categories so Live TV opens instantaneously.
+     * Step 1 at startup: Load favorite IDs + categories ONLY (never all channels or EPG at once).
+     * Always pins "★ Favoriler" at the top of the category rail.
      */
-    private fun loadCategoriesFirst() {
+    private fun loadFavoritesAndCategories(forceRefresh: Boolean) {
         val profile = mainActivity.activeProfile ?: return
         viewLifecycleOwner.lifecycleScope.launch {
-            val cats = mainActivity.app.repository.getCategories(profile, "live")
+            val favs = mainActivity.app.repository.getFavoriteIds(profile.id, "live")
+            favoriteIds.clear()
+            favoriteIds.addAll(favs)
+            channelAdapter.setFavoriteIds(favoriteIds)
+
+            val cats = mainActivity.app.repository.getCategories(profile, "live", forceRefresh)
             if (_binding == null) return@launch
-            val displayCats = if (cats.isNotEmpty()) {
+
+            val favCategory = CategoryEntity(
+                profileId = profile.id,
+                mediaType = "live",
+                categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
+                categoryName = "★ Favoriler",
+                sortOrder = -1
+            )
+
+            val regularCats = if (cats.isNotEmpty()) {
                 cats
             } else {
                 listOf(
@@ -151,16 +185,67 @@ class LiveTvFragment : Fragment() {
                     )
                 )
             }
+
+            val displayCats = ArrayList<CategoryEntity>(regularCats.size + 1).apply {
+                add(favCategory)
+                addAll(regularCats)
+            }
+
             categoryAdapter.submitList(displayCats) {
                 if (_binding != null && displayCats.isNotEmpty()) {
-                    selectCategory(displayCats.first())
+                    val keepCurrent = displayCats.firstOrNull { it.categoryId == selectedCategoryId }
+                    val initial = keepCurrent ?: regularCats.first()
+                    selectCategory(initial, forceRefresh = forceRefresh)
                 }
             }
         }
     }
 
-    private fun selectCategory(category: CategoryEntity) {
-        if (selectedCategoryId == category.categoryId && loadedChannels.isNotEmpty()) return
+    override suspend fun refreshFromServer() {
+        val profile = mainActivity.activeProfile ?: return
+        val cats = mainActivity.app.repository.getCategories(profile, "live", forceRefresh = true)
+        if (_binding == null) return
+
+        val favs = mainActivity.app.repository.getFavoriteIds(profile.id, "live")
+        favoriteIds.clear()
+        favoriteIds.addAll(favs)
+        channelAdapter.setFavoriteIds(favoriteIds)
+
+        val favCategory = CategoryEntity(
+            profileId = profile.id,
+            mediaType = "live",
+            categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
+            categoryName = "★ Favoriler",
+            sortOrder = -1
+        )
+        val regularCats = if (cats.isNotEmpty()) {
+            cats
+        } else {
+            listOf(
+                CategoryEntity(
+                    profileId = profile.id,
+                    mediaType = "live",
+                    categoryId = XtreamApiClient.ALL_CATEGORY_ID,
+                    categoryName = "Tüm Kanallar",
+                    sortOrder = 0
+                )
+            )
+        }
+        val displayCats = ArrayList<CategoryEntity>(regularCats.size + 1).apply {
+            add(favCategory)
+            addAll(regularCats)
+        }
+
+        val target = displayCats.firstOrNull { it.categoryId == selectedCategoryId } ?: regularCats.first()
+        categoryAdapter.submitList(displayCats) {
+            if (_binding != null) {
+                selectCategory(target, forceRefresh = true)
+            }
+        }
+    }
+
+    private fun selectCategory(category: CategoryEntity, forceRefresh: Boolean = false) {
+        if (!forceRefresh && selectedCategoryId == category.categoryId && loadedChannels.isNotEmpty()) return
         selectedCategoryId = category.categoryId
         categoryAdapter.selectedCategoryId = category.categoryId
         binding.tvSelectedCategory.text = category.categoryName
@@ -171,13 +256,13 @@ class LiveTvFragment : Fragment() {
         totalInCategory = 0
         isLoadingPage = false
         channelAdapter.submitList(emptyList())
-        loadNextChannelPage(reset = true)
+        loadNextChannelPage(reset = true, forceRefresh = forceRefresh)
     }
 
     /**
      * Loads channels in pages of 50 items from Room SQLite (fetching the selected category lazily on IO thread).
      */
-    private fun loadNextChannelPage(reset: Boolean = false) {
+    private fun loadNextChannelPage(reset: Boolean = false, forceRefresh: Boolean = false) {
         val profile = mainActivity.activeProfile ?: return
         if (isLoadingPage) return
         if (!reset && loadedChannels.size >= totalInCategory && totalInCategory > 0) return
@@ -195,7 +280,8 @@ class LiveTvFragment : Fragment() {
                     profile = profile,
                     mediaType = "live",
                     categoryId = catId,
-                    pageIndex = pageToLoad
+                    pageIndex = pageToLoad,
+                    forceRefresh = forceRefresh
                 )
                 if (_binding == null || catId != selectedCategoryId) return@launch
 
@@ -218,9 +304,26 @@ class LiveTvFragment : Fragment() {
         }
     }
 
+    /**
+     * Double-click / second OK on ANY channel opens Fullscreen immediately without recreating ExoPlayer.
+     * Single click on a new channel switches preview in <300ms; second click promotes to fullscreen cleanly.
+     */
     private fun handleChannelClicked(channel: MediaItemEntity, position: Int) {
-        if (playingChannel?.streamId == channel.streamId) {
-            // Second OK press promotes seamlessly to Fullscreen reusing exact same ExoPlayer
+        val now = SystemClock.elapsedRealtime()
+        val isRapidDoubleClick =
+            lastClickedStreamId == channel.streamId && (now - lastClickedTimeMs) <= 750L
+        val isAlreadyPlaying = playingChannel?.streamId == channel.streamId
+
+        lastClickedStreamId = channel.streamId
+        lastClickedTimeMs = now
+
+        if (isAlreadyPlaying || isRapidDoubleClick) {
+            if (!isAlreadyPlaying) {
+                playingChannel = channel
+                channelAdapter.playingStreamId = channel.streamId
+            }
+            focusedOrActiveChannel = channel
+            updateFavoriteButtonUi(channel)
             openFullscreenFromPreview(channel, position)
         } else {
             startPreviewPlayback(channel)
@@ -229,15 +332,59 @@ class LiveTvFragment : Fragment() {
 
     private fun startPreviewPlayback(channel: MediaItemEntity) {
         playingChannel = channel
+        focusedOrActiveChannel = channel
         channelAdapter.playingStreamId = channel.streamId
         binding.tvPlayingChannelName.text = "${channel.num}. ${channel.name}"
+        updateFavoriteButtonUi(channel)
         attachPreviewCallback()
         // Reuse singleton ExoPlayer instance (<300ms switch, zero recreation)
         mainActivity.app.playerManager.playStream(channel.streamUrl, isLive = true)
         loadEpgInBackground(channel)
     }
 
+    private fun toggleFavoriteForChannel(channel: MediaItemEntity) {
+        val profile = mainActivity.activeProfile ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val isNowFav = mainActivity.app.repository.toggleFavorite(
+                profileId = profile.id,
+                mediaType = "live",
+                streamId = channel.streamId
+            )
+            if (_binding == null) return@launch
+
+            if (isNowFav) {
+                favoriteIds.add(channel.streamId)
+            } else {
+                favoriteIds.remove(channel.streamId)
+            }
+            channelAdapter.updateSingleFavorite(channel.streamId, isNowFav)
+            updateFavoriteButtonUi(channel)
+
+            if (selectedCategoryId == IptvRepository.FAVORITES_CATEGORY_ID) {
+                // Immediately refresh Favorites category view when unfavoriting inside Favorites
+                val favCat = CategoryEntity(
+                    profileId = profile.id,
+                    mediaType = "live",
+                    categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
+                    categoryName = "★ Favoriler",
+                    sortOrder = -1
+                )
+                selectCategory(favCat, forceRefresh = true)
+            }
+        }
+    }
+
+    private fun updateFavoriteButtonUi(channel: MediaItemEntity?) {
+        val b = _binding ?: return
+        val isFav = channel != null && favoriteIds.contains(channel.streamId)
+        b.btnToggleFavorite.text = if (isFav) "★ Favori" else "☆ Favori Ekle"
+        b.btnToggleFavorite.isSelected = isFav
+    }
+
     private fun openFullscreenFromPreview(channel: MediaItemEntity, position: Int) {
+        // Detach and hide preview SurfaceView before handing player to fullscreen SurfaceView
+        mainActivity.app.playerManager.attachToView(null)
+        binding.livePreviewPlayerView.visibility = View.GONE
         mainActivity.openFullscreenPlayer(
             title = "${channel.num}. ${channel.name}",
             subtitle = binding.tvEpgNow.text?.toString().orEmpty(),
@@ -247,6 +394,7 @@ class LiveTvFragment : Fragment() {
             channelIndex = position,
             onExitReattach = {
                 if (_binding != null) {
+                    binding.livePreviewPlayerView.visibility = View.VISIBLE
                     attachPreviewCallback()
                 }
             }
@@ -264,6 +412,7 @@ class LiveTvFragment : Fragment() {
             val list = mainActivity.app.repository.getCachedEpg(profile, channel.streamId)
             if (_binding == null) return@launch
             binding.tvPlayingChannelName.text = "${channel.num}. ${channel.name}"
+            updateFavoriteButtonUi(channel)
             if (list.isEmpty()) {
                 binding.tvEpgNow.text = "Şu an: Canlı Yayın"
                 binding.tvEpgNext.text = ""

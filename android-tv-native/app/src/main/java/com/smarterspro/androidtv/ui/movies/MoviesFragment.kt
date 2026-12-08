@@ -22,7 +22,7 @@ import com.smarterspro.androidtv.ui.adapters.PosterAdapter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-class MoviesFragment : Fragment(), MainActivity.BackPressHandler {
+class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.RefreshableScreen {
 
     private var _binding: FragmentMoviesBinding? = null
     private val binding get() = _binding!!
@@ -134,8 +134,33 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler {
         }
     }
 
-    private fun selectCategory(category: CategoryEntity) {
-        if (selectedCategoryId == category.categoryId && loadedMovies.isNotEmpty()) return
+    override suspend fun refreshFromServer() {
+        val profile = mainActivity.activeProfile ?: return
+        val cats = mainActivity.app.repository.getCategories(profile, "vod", forceRefresh = true)
+        if (_binding == null) return
+        val display = if (cats.isNotEmpty()) {
+            cats
+        } else {
+            listOf(
+                CategoryEntity(
+                    profileId = profile.id,
+                    mediaType = "vod",
+                    categoryId = XtreamApiClient.ALL_CATEGORY_ID,
+                    categoryName = "Tüm Filmler",
+                    sortOrder = 0
+                )
+            )
+        }
+        val target = display.firstOrNull { it.categoryId == selectedCategoryId } ?: display.first()
+        categoryAdapter.submitList(display) {
+            if (_binding != null) {
+                selectCategory(target, forceRefresh = true)
+            }
+        }
+    }
+
+    private fun selectCategory(category: CategoryEntity, forceRefresh: Boolean = false) {
+        if (!forceRefresh && selectedCategoryId == category.categoryId && loadedMovies.isNotEmpty()) return
         selectedCategoryId = category.categoryId
         categoryAdapter.selectedCategoryId = category.categoryId
         binding.tvMovieHeader.text = category.categoryName
@@ -146,10 +171,10 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler {
         totalInCategory = 0
         isLoadingPage = false
         posterAdapter.submitList(emptyList())
-        loadNextMoviePage(reset = true)
+        loadNextMoviePage(reset = true, forceRefresh = forceRefresh)
     }
 
-    private fun loadNextMoviePage(reset: Boolean = false) {
+    private fun loadNextMoviePage(reset: Boolean = false, forceRefresh: Boolean = false) {
         val profile = mainActivity.activeProfile ?: return
         if (isLoadingPage) return
         if (!reset && loadedMovies.size >= totalInCategory && totalInCategory > 0) return
@@ -165,7 +190,8 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler {
                     profile = profile,
                     mediaType = "vod",
                     categoryId = catId,
-                    pageIndex = page
+                    pageIndex = page,
+                    forceRefresh = forceRefresh
                 )
                 if (_binding == null || catId != selectedCategoryId) return@launch
                 totalInCategory = total
