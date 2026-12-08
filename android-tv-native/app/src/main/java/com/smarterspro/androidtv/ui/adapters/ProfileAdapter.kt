@@ -15,12 +15,7 @@ class ProfileAdapter(
     inner class VH(private val binding: ItemProfileBinding) :
         RecyclerView.ViewHolder(binding.root) {
         fun bind(item: ProfileEntity) {
-            binding.tvProfileName.text = if (item.isActive) "${item.name} (Aktif)" else item.name
-            binding.tvProfileDetail.text = if (item.type == "xtream") {
-                "${item.username} • ${item.serverUrl}"
-            } else {
-                item.m3uUrl
-            }
+            binding.tvProfileName.text = item.name
             binding.root.isSelected = item.isActive
             binding.root.setOnClickListener { onClick(item) }
         }
