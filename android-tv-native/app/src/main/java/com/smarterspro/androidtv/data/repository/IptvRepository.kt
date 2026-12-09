@@ -12,12 +12,17 @@ import com.smarterspro.androidtv.data.network.MacActivePlaylist
 import com.smarterspro.androidtv.data.network.XtreamApiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class IptvRepository(
     private val db: AppDatabase,
     private val api: XtreamApiClient
 ) {
+    private val trLocale = Locale("tr", "TR")
+    private val indexedSearchKeys = ConcurrentHashMap.newKeySet<String>()
+
     companion object {
         const val PAGE_SIZE = 50
         const val FAVORITES_CATEGORY_ID = "__FAVORITES__"
@@ -165,6 +170,7 @@ class IptvRepository(
 
     private suspend fun clearProfileMediaCache(profileId: String) {
         for (type in listOf("live", "vod", "series")) {
+            indexedSearchKeys.remove("${profileId}_$type")
             db.categoryDao().deleteForType(profileId, type)
             db.mediaItemDao().deleteAllForType(profileId, type)
         }
@@ -326,4 +332,64 @@ class IptvRepository(
 
     suspend fun getSeriesDetail(profile: ProfileEntity, seriesId: String): SeriesDetailModel =
         api.fetchSeriesDetail(profile, seriesId)
+
+    /**
+     * Paginated SQLite search (50 items/page) across Live TV, Movies, and Series.
+     * Supports Turkish casing variants without loading the full table into memory.
+     */
+    suspend fun searchMediaPage(
+        profileId: String,
+        query: String,
+        mediaTypeFilter: String?, // null = all, or "live" | "vod" | "series"
+        pageIndex: Int
+    ): Pair<List<MediaItemEntity>, Int> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext Pair(emptyList(), 0)
+
+        val raw = "%$clean%"
+        val lower = "%${clean.lowercase(trLocale)}%"
+        val upper = "%${clean.uppercase(trLocale)}%"
+        val title = "%" + clean.lowercase(trLocale).replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(trLocale) else it.toString()
+        } + "%"
+        val offset = pageIndex * PAGE_SIZE
+
+        if (mediaTypeFilter.isNullOrBlank()) {
+            val total = db.mediaItemDao().countSearchAll(profileId, raw, lower, upper, title)
+            val items = db.mediaItemDao().searchAll(profileId, raw, lower, upper, title, PAGE_SIZE, offset)
+            Pair(items, total)
+        } else {
+            val total = db.mediaItemDao().countSearchByType(profileId, mediaTypeFilter, raw, lower, upper, title)
+            val items = db.mediaItemDao().searchByType(profileId, mediaTypeFilter, raw, lower, upper, title, PAGE_SIZE, offset)
+            Pair(items, total)
+        }
+    }
+
+    /**
+     * On-demand background indexing for Xtream Search ONLY (never triggered at app startup).
+     * Downloads the requested mediaType catalog into Room SQLite once per session if needed
+     * so Search finds channels, movies, and series even in categories not yet opened.
+     */
+    suspend fun ensureSearchIndexForType(
+        profile: ProfileEntity,
+        mediaType: String,
+        forceRefresh: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (profile.type != "xtream") return@withContext false
+        val key = "${profile.id}_$mediaType"
+        if (!forceRefresh && indexedSearchKeys.contains(key)) return@withContext false
+
+        return@withContext try {
+            val remote = api.fetchCategoryItems(profile, mediaType, XtreamApiClient.ALL_CATEGORY_ID)
+            if (remote.isNotEmpty()) {
+                remote.chunked(500).forEach { batch ->
+                    db.mediaItemDao().insertAll(batch)
+                }
+            }
+            indexedSearchKeys.add(key)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

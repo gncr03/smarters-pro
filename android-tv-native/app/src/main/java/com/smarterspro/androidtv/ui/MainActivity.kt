@@ -19,6 +19,7 @@ import com.smarterspro.androidtv.ui.live.LiveTvFragment
 import com.smarterspro.androidtv.ui.login.LoginFragment
 import com.smarterspro.androidtv.ui.movies.MoviesFragment
 import com.smarterspro.androidtv.ui.ota.OtaUpdateDialogFragment
+import com.smarterspro.androidtv.ui.search.SearchFragment
 import com.smarterspro.androidtv.ui.series.SeriesFragment
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -78,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         binding.tabLiveTv.setOnClickListener { switchTab(TAB_LIVE) }
         binding.tabMovies.setOnClickListener { switchTab(TAB_MOVIES) }
         binding.tabSeries.setOnClickListener { switchTab(TAB_SERIES) }
+        binding.tabSearch.setOnClickListener { switchTab(TAB_SEARCH) }
         binding.tabRefresh.setOnClickListener { handleTopRefresh() }
         binding.tabAccounts.setOnClickListener { switchTab(TAB_LOGIN) }
         binding.tabUpdate.setOnClickListener {
@@ -297,6 +299,7 @@ class MainActivity : AppCompatActivity() {
             TAB_LIVE -> LiveTvFragment()
             TAB_MOVIES -> MoviesFragment()
             TAB_SERIES -> SeriesFragment()
+            TAB_SEARCH -> SearchFragment()
             else -> LoginFragment()
         }
         replaceFragmentInstant(fragment)
@@ -314,6 +317,7 @@ class MainActivity : AppCompatActivity() {
         binding.tabLiveTv.isSelected = tab == TAB_LIVE
         binding.tabMovies.isSelected = tab == TAB_MOVIES
         binding.tabSeries.isSelected = tab == TAB_SERIES
+        binding.tabSearch.isSelected = tab == TAB_SEARCH
         binding.tabAccounts.isSelected = tab == TAB_LOGIN
     }
 
@@ -496,10 +500,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (!isFullscreenOpen && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
-            val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
-            if (current is BackPressHandler && current.onTvBackPressed()) {
+        if (!isFullscreenOpen && event.action == KeyEvent.ACTION_DOWN) {
+            if (event.keyCode == KeyEvent.KEYCODE_SEARCH && activeProfile != null) {
+                switchTab(TAB_SEARCH)
                 return true
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+                if (current is BackPressHandler && current.onTvBackPressed()) {
+                    return true
+                }
             }
         }
 
@@ -524,6 +534,7 @@ class MainActivity : AppCompatActivity() {
         const val TAB_LIVE = "live"
         const val TAB_MOVIES = "movies"
         const val TAB_SERIES = "series"
+        const val TAB_SEARCH = "search"
         const val TAB_LOGIN = "login"
     }
 }

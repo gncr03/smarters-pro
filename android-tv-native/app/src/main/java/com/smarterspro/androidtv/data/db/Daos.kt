@@ -81,6 +81,78 @@ interface MediaItemDao {
 
     @Query("DELETE FROM media_items WHERE profileId = :profileId AND mediaType = :mediaType")
     suspend fun deleteAllForType(profileId: String, mediaType: String)
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE profileId = :profileId
+          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+        ORDER BY CASE mediaType WHEN 'live' THEN 0 WHEN 'vod' THEN 1 ELSE 2 END, sortOrder ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchAll(
+        profileId: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM media_items
+        WHERE profileId = :profileId
+          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+        """
+    )
+    suspend fun countSearchAll(
+        profileId: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String
+    ): Int
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE profileId = :profileId
+          AND mediaType = :mediaType
+          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+        ORDER BY sortOrder ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchByType(
+        profileId: String,
+        mediaType: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM media_items
+        WHERE profileId = :profileId
+          AND mediaType = :mediaType
+          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+        """
+    )
+    suspend fun countSearchByType(
+        profileId: String,
+        mediaType: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String
+    ): Int
 }
 
 @Dao

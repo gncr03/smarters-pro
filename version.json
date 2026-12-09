@@ -1,10 +1,10 @@
 {
-  "versionCode": 14,
-  "versionName": "2.2.0",
+  "versionCode": 15,
+  "versionName": "2.3.0",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
   "apkUrls": {
     "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
     "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
   },
-  "releaseNotes": "Favori kanal desteği, üst menüye Yenile butonu, her kanalda çift tıklama ile tam ekran ve tam ekran içindeki küçük önizleme ekranı çakışma sorunu giderildi."
+  "releaseNotes": "Ana ekrana Canlı TV, Film ve Dizi arama ekranı eklendi. Tümü/Canlı TV/Filmler/Diziler filtreleri ve kumanda arama tuşu desteği aktif."
 }
