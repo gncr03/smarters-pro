@@ -2,6 +2,9 @@ package com.smarterspro.androidtv.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -27,12 +30,13 @@ import okhttp3.OkHttpClient
  * - Hardware MediaCodec decoding enabled (EXTENSION_RENDERER_MODE_OFF + decoder fallback)
  * - Fast IPTV Buffer: 1500ms min/playback buffer, 500ms rebuffer
  * - Single ExoPlayer instance reused across all channel zaps (<300ms switching, zero teardown)
- * - Automatic .ts <-> .m3u8 fallback for Xtream live channels
+ * - Cleanly aborts previous live HTTP sockets on every zap to prevent IPTV max_connections stalls
+ * - Automatic .ts <-> .m3u8 fallback + transient backoff recovery on rapid channel zapping
  */
 @OptIn(UnstableApi::class)
 class SharedPlayerManager(
     context: Context,
-    okHttpClient: OkHttpClient
+    private val playerOkHttpClient: OkHttpClient
 ) {
     interface Callback {
         fun onBufferingChanged(isBuffering: Boolean)
@@ -40,8 +44,17 @@ class SharedPlayerManager(
         fun onPlayingStarted()
     }
 
-    private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingRetryRunnable: Runnable? = null
+
+    private val dataSourceFactory = OkHttpDataSource.Factory(playerOkHttpClient)
         .setUserAgent("IPTVSmartersPro/4.0 (Android TV)")
+        .setDefaultRequestProperties(
+            mapOf(
+                "Connection" to "close",
+                "Accept" to "*/*"
+            )
+        )
 
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
@@ -62,6 +75,9 @@ class SharedPlayerManager(
     private var currentUrl: String = ""
     private var currentIsLive: Boolean = true
     private var triedFallbackUrl: Boolean = false
+    private var transientRetryCount: Int = 0
+    private var streamToken: Long = 0L
+    private var lastLoadStartMs: Long = 0L
     private var attachedView: PlayerView? = null
     private var callback: Callback? = null
 
@@ -109,26 +125,43 @@ class SharedPlayerManager(
                 when (playbackState) {
                     Player.STATE_BUFFERING -> callback?.onBufferingChanged(true)
                     Player.STATE_READY -> {
+                        transientRetryCount = 0
                         callback?.onBufferingChanged(false)
                         if (player.playWhenReady) {
                             callback?.onPlayingStarted()
                         }
                     }
-                    Player.STATE_IDLE, Player.STATE_ENDED -> callback?.onBufferingChanged(false)
+                    Player.STATE_ENDED -> {
+                        val activeTag = player.currentMediaItem?.localConfiguration?.tag as? Long
+                        if (activeTag != null && activeTag != streamToken) return
+                        // Live IPTV streams should never end naturally — usually caused by the server
+                        // closing a 0-byte connection while still releasing the previous channel slot.
+                        if (currentIsLive && currentUrl.isNotBlank()) {
+                            handleLiveStreamRecovery("Bağlantı koptu")
+                        } else {
+                            callback?.onBufferingChanged(false)
+                        }
+                    }
+                    Player.STATE_IDLE -> callback?.onBufferingChanged(false)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (currentIsLive && !triedFallbackUrl) {
-                    val alt = buildAlternateLiveUrl(currentUrl)
-                    if (alt != null) {
-                        triedFallbackUrl = true
-                        loadIntoReusedPlayer(alt)
-                        return
-                    }
+                val activeTag = player.currentMediaItem?.localConfiguration?.tag as? Long
+                if (activeTag != null && activeTag != streamToken) return
+                // Ignore synthetic "Canceled" IO errors emitted by the old socket right as we switch channels
+                val causeMsg = error.cause?.message.orEmpty()
+                if (causeMsg.contains("Canceled", ignoreCase = true) &&
+                    (SystemClock.elapsedRealtime() - lastLoadStartMs) < 300L
+                ) {
+                    return
                 }
-                callback?.onBufferingChanged(false)
-                callback?.onPlaybackError("Yayın oynatılamadı (${error.errorCodeName}).")
+                if (currentIsLive && currentUrl.isNotBlank()) {
+                    handleLiveStreamRecovery(error.errorCodeName)
+                } else {
+                    callback?.onBufferingChanged(false)
+                    callback?.onPlaybackError("Yayın oynatılamadı (${error.errorCodeName}).")
+                }
             }
         })
     }
@@ -147,23 +180,37 @@ class SharedPlayerManager(
     }
 
     /**
-     * Reuses the exact same ExoPlayer instance for <300ms channel zapping.
+     * Reuses the exact same ExoPlayer instance for <300ms channel zapping while cleanly aborting
+     * the previous live stream's HTTP socket so single-connection IPTV servers never block new channels.
      */
     fun playStream(url: String, isLive: Boolean, forceRestart: Boolean = false) {
         if (url.isBlank()) return
-        if (!forceRestart && url == currentUrl && player.playbackState != Player.STATE_IDLE) {
+        if (!forceRestart &&
+            url == currentUrl &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED &&
+            player.playerError == null
+        ) {
             player.playWhenReady = true
             return
         }
+        cancelPendingRetry()
+        streamToken++
         currentUrl = url
         currentIsLive = isLive
         triedFallbackUrl = false
+        transientRetryCount = 0
+        abortPreviousStreamSockets()
         loadIntoReusedPlayer(url)
     }
 
     fun retryCurrent() {
         if (currentUrl.isNotBlank()) {
+            cancelPendingRetry()
+            streamToken++
             triedFallbackUrl = false
+            transientRetryCount = 0
+            abortPreviousStreamSockets()
             loadIntoReusedPlayer(currentUrl)
         }
     }
@@ -186,27 +233,86 @@ class SharedPlayerManager(
     }
 
     fun stopPlayback() {
-        player.stop()
+        cancelPendingRetry()
+        streamToken++
         currentUrl = ""
+        triedFallbackUrl = false
+        transientRetryCount = 0
+        abortPreviousStreamSockets()
     }
 
     fun release() {
+        cancelPendingRetry()
+        abortPreviousStreamSockets()
         attachedView?.player = null
         attachedView = null
         player.release()
     }
 
-    private fun loadIntoReusedPlayer(url: String) {
+    private fun handleLiveStreamRecovery(reason: String) {
+        val tokenAtFailure = streamToken
+
+        // Step 1: Try alternate .ts <-> .m3u8 URL after brief delay so IPTV server releases prior slot
+        if (!triedFallbackUrl) {
+            val alt = buildAlternateLiveUrl(currentUrl)
+            if (alt != null) {
+                triedFallbackUrl = true
+                scheduleRetry(tokenAtFailure, 350L, alt)
+                return
+            }
+        }
+
+        // Step 2: Retry primary URL up to 2 times with short backoff for 1-connection IPTV panels
+        if (transientRetryCount < MAX_TRANSIENT_RETRIES) {
+            transientRetryCount++
+            val delayMs = 450L * transientRetryCount
+            scheduleRetry(tokenAtFailure, delayMs, currentUrl)
+            return
+        }
+
+        callback?.onBufferingChanged(false)
+        callback?.onPlaybackError("Yayın oynatılamadı ($reason).")
+    }
+
+    private fun scheduleRetry(expectedToken: Long, delayMs: Long, targetUrl: String) {
+        cancelPendingRetry()
         callback?.onBufferingChanged(true)
-        val mediaSource = buildMediaSource(url)
+        val runnable = Runnable {
+            if (streamToken != expectedToken || currentUrl.isBlank()) return@Runnable
+            abortPreviousStreamSockets()
+            loadIntoReusedPlayer(targetUrl)
+        }
+        pendingRetryRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelPendingRetry() {
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
+    }
+
+    private fun abortPreviousStreamSockets() {
+        player.stop()
+        player.clearMediaItems()
+        playerOkHttpClient.dispatcher.cancelAll()
+        playerOkHttpClient.connectionPool.evictAll()
+    }
+
+    private fun loadIntoReusedPlayer(url: String) {
+        lastLoadStartMs = SystemClock.elapsedRealtime()
+        callback?.onBufferingChanged(true)
+        val mediaSource = buildMediaSource(url, streamToken)
         player.setMediaSource(mediaSource, true)
         player.prepare()
         player.playWhenReady = true
     }
 
-    private fun buildMediaSource(url: String): MediaSource {
+    private fun buildMediaSource(url: String, token: Long): MediaSource {
         val clean = url.substringBefore('?').lowercase()
-        val mediaItem = MediaItem.fromUri(Uri.parse(url))
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(url))
+            .setTag(token)
+            .build()
         return when {
             clean.endsWith(".m3u8") || clean.contains(".m3u8") ->
                 hlsFactory.createMediaSource(mediaItem)
@@ -226,5 +332,9 @@ class SharedPlayerManager(
                 url.dropLast(5) + ".ts"
             else -> null
         }
+    }
+
+    companion object {
+        private const val MAX_TRANSIENT_RETRIES = 2
     }
 }

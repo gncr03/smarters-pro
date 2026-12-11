@@ -21,6 +21,7 @@ import com.smarterspro.androidtv.databinding.FragmentSearchBinding
 import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.EpisodeAdapter
 import com.smarterspro.androidtv.ui.adapters.SearchResultAdapter
+import com.smarterspro.androidtv.ui.common.TvVerticalLayoutManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -82,7 +83,7 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
             }
         )
         binding.rvSearchResults.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = resultAdapter
             itemAnimator = null // Zero fade/scale animation for instant TV navigation
             setHasFixedSize(true)
@@ -108,7 +109,7 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
             )
         }
         binding.rvSearchEpisodes.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = episodeAdapter
             itemAnimator = null
             setHasFixedSize(true)

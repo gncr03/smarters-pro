@@ -17,6 +17,7 @@ import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.CategoryAdapter
 import com.smarterspro.androidtv.ui.adapters.EpisodeAdapter
 import com.smarterspro.androidtv.ui.adapters.PosterAdapter
+import com.smarterspro.androidtv.ui.common.TvVerticalLayoutManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -59,7 +60,7 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private fun setupRecyclerViews() {
         categoryAdapter = CategoryAdapter { cat -> selectCategory(cat) }
         binding.rvSeriesCategories.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = categoryAdapter
             itemAnimator = null
             setHasFixedSize(true)
@@ -101,7 +102,7 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
             )
         }
         binding.rvEpisodes.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = episodeAdapter
             itemAnimator = null
             setHasFixedSize(true)

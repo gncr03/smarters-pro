@@ -32,7 +32,8 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:clipToPadding="false"
-            android:descendantFocusability="afterDescendants" />
+            android:descendantFocusability="afterDescendants"
+            android:nextFocusRight="@id/rvLiveChannels" />
     </LinearLayout>
 
     <!-- Pane 2: Paginated Channels RecyclerView (50 items per page) -->
@@ -88,7 +89,9 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:clipToPadding="false"
-            android:descendantFocusability="afterDescendants" />
+            android:descendantFocusability="afterDescendants"
+            android:nextFocusLeft="@id/rvLiveCategories"
+            android:nextFocusRight="@id/previewPlayerWrapper" />
     </LinearLayout>
 
     <!-- Pane 3: Live ExoPlayer Preview + Async SQLite Cached EPG -->

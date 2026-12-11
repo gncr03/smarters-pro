@@ -18,7 +18,9 @@ import com.smarterspro.androidtv.player.SharedPlayerManager
 import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.CategoryAdapter
 import com.smarterspro.androidtv.ui.adapters.ChannelAdapter
+import com.smarterspro.androidtv.ui.common.TvVerticalLayoutManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -71,7 +73,7 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
             selectCategory(category, forceRefresh = false)
         }
         binding.rvLiveCategories.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = categoryAdapter
             itemAnimator = null // Zero fade/move animation on D-Pad navigation
             setHasFixedSize(true)
@@ -87,8 +89,9 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
             },
             onFocused = { channel, position ->
                 focusedOrActiveChannel = channel
+                binding.tvPlayingChannelName.text = "${channel.num}. ${channel.name}"
                 updateFavoriteButtonUi(channel)
-                // 0ms debounce: load Room-cached EPG in background & prefetch next 50 items near bottom
+                // 0ms focus response; prefetch next 50 items near bottom & fetch EPG asynchronously
                 loadEpgInBackground(channel)
                 if (position >= loadedChannels.size - 12) {
                     loadNextChannelPage()
@@ -96,7 +99,7 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
             }
         )
         binding.rvLiveChannels.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = channelAdapter
             itemAnimator = null // Zero animation for instant TV scrolling
             setHasFixedSize(true)
@@ -409,12 +412,17 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
         val profile = mainActivity.activeProfile ?: return
         epgJob?.cancel()
         epgJob = viewLifecycleOwner.lifecycleScope.launch {
+            // Brief coalesce before hitting EPG API so holding DPAD_DOWN never floods the IPTV panel
+            delay(250L)
             val list = mainActivity.app.repository.getCachedEpg(profile, channel.streamId)
             if (_binding == null) return@launch
             binding.tvPlayingChannelName.text = "${channel.num}. ${channel.name}"
             updateFavoriteButtonUi(channel)
             if (list.isEmpty()) {
-                binding.tvEpgNow.text = "Şu an: Canlı Yayın"
+                val currentText = binding.tvEpgNow.text?.toString().orEmpty()
+                if (!currentText.startsWith("Yayın oynatılamadı")) {
+                    binding.tvEpgNow.text = "Şu an: Canlı Yayın"
+                }
                 binding.tvEpgNext.text = ""
             } else {
                 val nowItem = list[0]

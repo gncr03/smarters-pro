@@ -19,6 +19,7 @@ import com.smarterspro.androidtv.databinding.FragmentMoviesBinding
 import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.CategoryAdapter
 import com.smarterspro.androidtv.ui.adapters.PosterAdapter
+import com.smarterspro.androidtv.ui.common.TvVerticalLayoutManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -60,7 +61,7 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private fun setupRecyclerViews() {
         categoryAdapter = CategoryAdapter { cat -> selectCategory(cat) }
         binding.rvMovieCategories.apply {
-            layoutManager = LinearLayoutManager(requireContext())
+            layoutManager = TvVerticalLayoutManager(requireContext())
             adapter = categoryAdapter
             itemAnimator = null
             setHasFixedSize(true)

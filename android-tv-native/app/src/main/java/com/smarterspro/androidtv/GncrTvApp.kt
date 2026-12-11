@@ -8,11 +8,14 @@ import com.smarterspro.androidtv.data.network.XtreamApiClient
 import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.player.SharedPlayerManager
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class GncrTvApp : Application() {
     lateinit var okHttpClient: OkHttpClient
+        private set
+    lateinit var playerOkHttpClient: OkHttpClient
         private set
     lateinit var database: AppDatabase
         private set
@@ -28,9 +31,28 @@ class GncrTvApp : Application() {
     override fun onCreate() {
         super.onCreate()
         okHttpClient = OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(6, 2, TimeUnit.MINUTES))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+
+        // Dedicated IPTV streaming OkHttpClient:
+        // - Completely isolated from API/EPG/MAC calls so EPG never starves video streams.
+        // - Zero idle connection pooling so switching channels immediately sends TCP FIN to the
+        //   IPTV server and frees single-connection slots instead of hitting max_connections limits.
+        val playerDispatcher = Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 16
+        }
+        playerOkHttpClient = OkHttpClient.Builder()
+            .dispatcher(playerDispatcher)
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -39,7 +61,7 @@ class GncrTvApp : Application() {
         database = AppDatabase.getInstance(this)
         val apiClient = XtreamApiClient(okHttpClient)
         repository = IptvRepository(database, apiClient)
-        playerManager = SharedPlayerManager(this, okHttpClient)
+        playerManager = SharedPlayerManager(this, playerOkHttpClient)
         otaManager = OtaUpdateManager(this, okHttpClient)
         macManager = MacDeviceManager(this, okHttpClient)
     }
