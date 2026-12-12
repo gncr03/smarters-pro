@@ -12,4 +12,12 @@
         <item name="android:textColorPrimary">@color/tv_text_primary</item>
         <item name="android:textColorSecondary">@color/tv_text_secondary</item>
     </style>
+
+    <style name="Theme.GncrTv.Dialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@color/tv_surface</item>
+        <item name="colorPrimary">@color/tv_teal_primary</item>
+        <item name="colorAccent">@color/tv_gold</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+    </style>
 </resources>

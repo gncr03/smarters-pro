@@ -55,10 +55,20 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/tvLockIcon"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:text="🔒"
+        android:textColor="@color/tv_gold_light"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/tvFavStar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="4dp"
         android:text="★"
         android:textColor="@color/tv_gold"
         android:textSize="15sp"

@@ -82,6 +82,19 @@ data class FavoriteEntity(
     val addedAt: Long
 )
 
+@Entity(
+    tableName = "locked_items",
+    primaryKeys = ["profileId", "targetType", "mediaType", "targetId"],
+    indices = [Index(value = ["profileId", "targetType", "mediaType"])]
+)
+data class LockedItemEntity(
+    val profileId: String,
+    val targetType: String, // "item" | "category"
+    val mediaType: String,  // "live" | "vod" | "series"
+    val targetId: String,
+    val lockedAt: Long
+)
+
 data class SeriesEpisodeModel(
     val id: String,
     val seasonNum: Int,

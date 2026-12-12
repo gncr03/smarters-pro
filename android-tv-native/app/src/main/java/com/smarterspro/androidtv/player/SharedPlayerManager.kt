@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
 
@@ -56,12 +57,20 @@ class SharedPlayerManager(
             )
         )
 
+    // 4K/UHD HEVC MPEG-TS support:
+    // - FLAG_ALLOW_NON_IDR_KEYFRAMES + FLAG_DETECT_ACCESS_UNITS fixes UHD H.265 streams that use CRA/BLA frames
+    // - 4MB timestamp search window handles high-bitrate (25-40 Mbps) 4K MPEG-TS broadcasts
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
-        .setTsExtractorTimestampSearchBytes(2 * 1024 * 1024)
+        .setTsExtractorFlags(
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+        )
+        .setTsExtractorTimestampSearchBytes(4 * 1024 * 1024)
 
+    // Disable chunkless prep so UHD HEVC / AC3 / EAC3 HLS streams inspect actual container headers cleanly
     private val hlsFactory = HlsMediaSource.Factory(dataSourceFactory)
-        .setAllowChunklessPreparation(true)
+        .setAllowChunklessPreparation(false)
 
     private val progressiveFactory = ProgressiveMediaSource.Factory(
         dataSourceFactory,
@@ -82,16 +91,17 @@ class SharedPlayerManager(
     private var callback: Callback? = null
 
     init {
-        // Hardware MediaCodec decoding prioritized for HLS & MPEG-TS
+        // Hardware MediaCodec decoding prioritized for HLS & MPEG-TS with automatic decoder fallback for 4K/HEVC 10-bit
         val renderersFactory = DefaultRenderersFactory(context.applicationContext)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
+            .setEnableAudioTrackPlaybackParams(true)
 
-        // Exact buffer targets: 1500ms playback buffer, 500ms rebuffer for instant zapping
+        // Exact buffer targets: 1500ms playback buffer, 500ms rebuffer for instant zapping + 30s ceiling for 4K bitrate spikes
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 1500,  // minBufferMs
-                15000, // maxBufferMs
+                30000, // maxBufferMs
                 1500,  // bufferForPlaybackMs
                 500    // bufferForPlaybackAfterRebufferMs
             )
@@ -99,11 +109,19 @@ class SharedPlayerManager(
             .setBackBuffer(5000, false)
             .build()
 
+        // Allow 4K UHD (3840x2160) HEVC & multi-channel audio tracks even on 1080p TVs or boxes with strict profile caps
         val trackSelector = DefaultTrackSelector(context.applicationContext).apply {
             setParameters(
                 buildUponParameters()
                     .setTunnelingEnabled(false)
                     .setForceLowestBitrate(false)
+                    .setExceedVideoConstraintsIfNecessary(true)
+                    .setExceedRendererCapabilitiesIfNecessary(true)
+                    .setExceedAudioConstraintsIfNecessary(true)
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
                     .build()
             )
         }
@@ -225,12 +243,25 @@ class SharedPlayerManager(
         }
     }
 
-    fun seekByMs(deltaMs: Long) {
-        if (currentIsLive) return
+    fun seekByMs(deltaMs: Long): Long {
+        if (currentIsLive) return 0L
         val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
         val dur = player.duration
-        player.seekTo(if (dur > 0) target.coerceAtMost(dur) else target)
+        val clamped = if (dur > 0) target.coerceAtMost(dur) else target
+        player.seekTo(clamped)
+        return clamped
     }
+
+    fun seekToMs(positionMs: Long) {
+        if (currentIsLive) return
+        val dur = player.duration
+        val clamped = if (dur > 0) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        player.seekTo(clamped)
+    }
+
+    fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
+
+    fun durationMs(): Long = player.duration.coerceAtLeast(0L)
 
     fun stopPlayback() {
         cancelPendingRetry()

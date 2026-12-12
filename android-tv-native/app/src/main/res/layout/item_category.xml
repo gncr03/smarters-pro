@@ -20,4 +20,14 @@
         android:maxLines="1"
         android:textColor="@color/tv_text_primary"
         android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tvCategoryLock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:text="🔒"
+        android:textColor="@color/tv_gold"
+        android:textSize="12sp"
+        android:visibility="gone" />
 </LinearLayout>

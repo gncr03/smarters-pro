@@ -4,6 +4,7 @@ import com.smarterspro.androidtv.data.db.AppDatabase
 import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.EpgEntity
 import com.smarterspro.androidtv.data.db.FavoriteEntity
+import com.smarterspro.androidtv.data.db.LockedItemEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
 import com.smarterspro.androidtv.data.db.SeriesDetailModel
@@ -210,17 +211,26 @@ class IptvRepository(
     /**
      * Loads a single page (50 items) from Room SQLite. If the selected category hasn't been
      * downloaded yet (or forceRefresh is true), fetches ONLY that category lazily in background IO coroutine.
+     * Supports instant paginated search within the selected category (including Favorites).
      */
     suspend fun loadCategoryPage(
         profile: ProfileEntity,
         mediaType: String,
         categoryId: String,
         pageIndex: Int,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        searchQuery: String = ""
     ): Pair<List<MediaItemEntity>, Int> = withContext(Dispatchers.IO) {
         val offset = pageIndex * PAGE_SIZE
+        val cleanQuery = searchQuery.trim()
 
         if (categoryId == FAVORITES_CATEGORY_ID) {
+            if (cleanQuery.isNotEmpty()) {
+                val (qRaw, qLower, qUpper, qTitle) = buildTurkishLikePatterns(cleanQuery)
+                val totalFavs = db.favoriteDao().countSearchFavoriteItems(profile.id, mediaType, qRaw, qLower, qUpper, qTitle)
+                val favItems = db.favoriteDao().searchFavoriteItemsPage(profile.id, mediaType, qRaw, qLower, qUpper, qTitle, PAGE_SIZE, offset)
+                return@withContext Pair(favItems, totalFavs)
+            }
             val totalFavs = db.favoriteDao().countFavoriteItems(profile.id, mediaType)
             val favItems = db.favoriteDao().getFavoriteItemsPage(profile.id, mediaType, PAGE_SIZE, offset)
             return@withContext Pair(favItems, totalFavs)
@@ -245,6 +255,19 @@ class IptvRepository(
                     db.mediaItemDao().insertAll(batch)
                 }
                 total = remote.size
+            }
+        }
+
+        if (cleanQuery.isNotEmpty()) {
+            val (qRaw, qLower, qUpper, qTitle) = buildTurkishLikePatterns(cleanQuery)
+            return@withContext if (isAll) {
+                val matchedTotal = db.mediaItemDao().countSearchByType(profile.id, mediaType, qRaw, qLower, qUpper, qTitle)
+                val matchedItems = db.mediaItemDao().searchByType(profile.id, mediaType, qRaw, qLower, qUpper, qTitle, PAGE_SIZE, offset)
+                Pair(matchedItems, matchedTotal)
+            } else {
+                val matchedTotal = db.mediaItemDao().countSearchInCategory(profile.id, mediaType, categoryId, qRaw, qLower, qUpper, qTitle)
+                val matchedItems = db.mediaItemDao().searchInCategory(profile.id, mediaType, categoryId, qRaw, qLower, qUpper, qTitle, PAGE_SIZE, offset)
+                Pair(matchedItems, matchedTotal)
             }
         }
 
@@ -283,6 +306,56 @@ class IptvRepository(
         }
     }
 
+    suspend fun getLockedIds(
+        profileId: String,
+        targetType: String,
+        mediaType: String
+    ): Set<String> = withContext(Dispatchers.IO) {
+        db.lockedItemDao().getLockedIds(profileId, targetType, mediaType).toHashSet()
+    }
+
+    suspend fun toggleLock(
+        profileId: String,
+        targetType: String,
+        mediaType: String,
+        targetId: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val exists = db.lockedItemDao().isLocked(profileId, targetType, mediaType, targetId)
+        if (exists) {
+            db.lockedItemDao().delete(profileId, targetType, mediaType, targetId)
+            false
+        } else {
+            db.lockedItemDao().upsert(
+                LockedItemEntity(
+                    profileId = profileId,
+                    targetType = targetType,
+                    mediaType = mediaType,
+                    targetId = targetId,
+                    lockedAt = System.currentTimeMillis()
+                )
+            )
+            true
+        }
+    }
+
+    /**
+     * Full profile refresh triggered by top bar "↻ Yenile":
+     * Updates ALL Live TV, Movies, and Series categories and clears stale media cache
+     * while preserving all user Favorites & Locks.
+     */
+    suspend fun refreshAllProfileContent(profile: ProfileEntity): Unit = withContext(Dispatchers.IO) {
+        if (profile.type == "m3u") {
+            refreshM3uProfile(profile)
+            return@withContext
+        }
+        // Clear stale items & search index so every Live/Movie/Series category pulls fresh server data
+        for (type in listOf("live", "vod", "series")) {
+            indexedSearchKeys.remove("${profile.id}_$type")
+            db.mediaItemDao().deleteAllForType(profile.id, type)
+            syncCategoriesForType(profile, type)
+        }
+    }
+
     suspend fun refreshM3uProfile(profile: ProfileEntity): Unit = withContext(Dispatchers.IO) {
         if (profile.type != "m3u" || profile.m3uUrl.isBlank()) return@withContext
         val (categories, items) = api.fetchAndParseM3u(profile)
@@ -295,6 +368,18 @@ class IptvRepository(
                 db.mediaItemDao().insertAll(batch)
             }
         }
+    }
+
+    private data class LikePatterns(val raw: String, val lower: String, val upper: String, val title: String)
+
+    private fun buildTurkishLikePatterns(clean: String): LikePatterns {
+        val raw = "%$clean%"
+        val lower = "%${clean.lowercase(trLocale)}%"
+        val upper = "%${clean.uppercase(trLocale)}%"
+        val title = "%" + clean.lowercase(trLocale).replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(trLocale) else it.toString()
+        } + "%"
+        return LikePatterns(raw, lower, upper, title)
     }
 
     /**

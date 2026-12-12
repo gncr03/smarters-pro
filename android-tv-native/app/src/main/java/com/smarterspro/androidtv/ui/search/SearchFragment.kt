@@ -317,6 +317,27 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
 
     private fun handleResultClick(item: MediaItemEntity) {
         hideKeyboard()
+        val profile = mainActivity.activeProfile ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val lockedItems = mainActivity.app.repository.getLockedIds(profile.id, "item", item.mediaType)
+            val lockedCats = mainActivity.app.repository.getLockedIds(profile.id, "category", item.mediaType)
+            if (_binding == null) return@launch
+            val isLocked = lockedItems.contains(item.streamId) || lockedCats.contains(item.categoryId)
+            if (isLocked) {
+                mainActivity.app.parentalManager.promptVerifyPin(
+                    context = requireContext(),
+                    title = "Kilitli İçerik",
+                    subtitle = "\"${item.name}\" içeriğini açmak için şifreyi girin:"
+                ) {
+                    openResultItem(item)
+                }
+            } else {
+                openResultItem(item)
+            }
+        }
+    }
+
+    private fun openResultItem(item: MediaItemEntity) {
         when (item.mediaType) {
             "live" -> {
                 val liveMatches = loadedResults.filter { it.mediaType == "live" }

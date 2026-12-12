@@ -3,8 +3,11 @@ package com.smarterspro.androidtv.ui
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.widget.SeekBar
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -45,11 +48,25 @@ class MainActivity : AppCompatActivity() {
     private var fullscreenChannelList: List<MediaItemEntity> = emptyList()
     private var fullscreenChannelIndex: Int = -1
     private var fullscreenOnExitReattach: (() -> Unit)? = null
+    private var fullscreenOnChannelChanged: ((MediaItemEntity) -> Unit)? = null
+    private var isUserDraggingSeekBar: Boolean = false
+    private var lastBackPressMs: Long = 0L
 
     private val osdHandler = Handler(Looper.getMainLooper())
     private val hideOsdRunnable = Runnable {
         binding.fullscreenOsd.visibility = View.GONE
+        stopVodProgressTicker()
     }
+    private val vodProgressRunnable = object : Runnable {
+        override fun run() {
+            if (!isFullscreenOpen || fullscreenIsLive || binding.fullscreenOsd.visibility != View.VISIBLE) {
+                return
+            }
+            updateVodProgressUi()
+            osdHandler.postDelayed(this, 1000L)
+        }
+    }
+
     private var fullscreenEpgJob: Job? = null
     private var macSyncLoopJob: Job? = null
     private var isMacSyncing: Boolean = false
@@ -88,26 +105,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Refreshes ALL content across Live TV, Movies, and Series (and MAC panel if linked),
+     * then reloads the currently active tab immediately without losing Favorites or Locks.
+     */
     private fun handleTopRefresh() {
+        if (!binding.tabRefresh.isEnabled) return
         binding.tabRefresh.isEnabled = false
         binding.tabRefresh.text = "Yenileniyor..."
+        Toast.makeText(this, "Canlı TV, Filmler ve Diziler yenileniyor...", Toast.LENGTH_SHORT).show()
+
         lifecycleScope.launch {
+            var success = false
             try {
                 val profile = activeProfile
-                if (profile != null && profile.type == "m3u") {
-                    app.repository.refreshM3uProfile(profile)
-                }
-                val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
-                if (current is RefreshableScreen) {
-                    current.refreshFromServer()
+                if (profile != null) {
+                    app.repository.refreshAllProfileContent(profile)
+                    success = true
+                    if (profile.id.startsWith("mac_")) {
+                        performMacSync(forceReload = false)
+                    }
+                    val current = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+                    if (current is RefreshableScreen) {
+                        current.refreshFromServer()
+                    }
                 } else {
                     performMacSync(forceReload = true)
+                    success = true
                 }
-            } catch (_: Exception) {
-                // Keep existing cached view on transient network error
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Yenileme hatası: ${e.message ?: "Bağlantıyı kontrol edin"}",
+                    Toast.LENGTH_SHORT
+                ).show()
             } finally {
                 binding.tabRefresh.text = "↻ Yenile"
                 binding.tabRefresh.isEnabled = true
+                if (success) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Canlı TV, Filmler ve Diziler güncellendi.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
     }
@@ -117,6 +158,109 @@ class MainActivity : AppCompatActivity() {
             binding.fullscreenErrorBox.visibility = View.GONE
             app.playerManager.retryCurrent()
         }
+
+        binding.fullscreenPlayerView.setOnClickListener {
+            if (isFullscreenOpen) {
+                if (binding.fullscreenOsd.visibility == View.VISIBLE) {
+                    binding.fullscreenOsd.visibility = View.GONE
+                    stopVodProgressTicker()
+                } else {
+                    showOsdBriefly()
+                }
+            }
+        }
+
+        binding.btnSeekBack.setOnClickListener {
+            if (!fullscreenIsLive) {
+                performVodSeek(-30_000L)
+            }
+        }
+
+        binding.btnSeekForward.setOnClickListener {
+            if (!fullscreenIsLive) {
+                performVodSeek(30_000L)
+            }
+        }
+
+        binding.btnOsdPlayPause.setOnClickListener {
+            val playing = app.playerManager.togglePlayPause()
+            binding.btnOsdPlayPause.text = if (playing) "Duraklat" else "Oynat"
+            showOsdBriefly()
+        }
+
+        binding.osdSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser && !fullscreenIsLive) {
+                    val dur = app.playerManager.durationMs()
+                    if (dur > 0) {
+                        val previewPos = (dur * progress) / 1000L
+                        binding.tvOsdCurrentTime.text = formatDurationMs(previewPos)
+                    }
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isUserDraggingSeekBar = true
+                osdHandler.removeCallbacks(hideOsdRunnable)
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isUserDraggingSeekBar = false
+                val dur = app.playerManager.durationMs()
+                if (!fullscreenIsLive && dur > 0 && seekBar != null) {
+                    val targetMs = (dur * seekBar.progress) / 1000L
+                    app.playerManager.seekToMs(targetMs)
+                }
+                showOsdBriefly()
+            }
+        })
+    }
+
+    private fun performVodSeek(deltaMs: Long) {
+        val newPos = app.playerManager.seekByMs(deltaMs)
+        val dur = app.playerManager.durationMs()
+        val deltaSec = deltaMs / 1000L
+        val sign = if (deltaSec > 0) "+${deltaSec}sn" else "${deltaSec}sn"
+        binding.osdSubtitle.text = "$sign  •  ${formatDurationMs(newPos)} / ${formatDurationMs(dur)}"
+        updateVodProgressUi()
+        showOsdBriefly()
+    }
+
+    private fun updateVodProgressUi() {
+        if (fullscreenIsLive || isUserDraggingSeekBar) return
+        val pos = app.playerManager.currentPositionMs()
+        val dur = app.playerManager.durationMs()
+        binding.tvOsdCurrentTime.text = formatDurationMs(pos)
+        binding.tvOsdDuration.text = formatDurationMs(dur)
+        binding.btnOsdPlayPause.text = if (app.playerManager.player.isPlaying) "Duraklat" else "Oynat"
+        if (dur > 0L) {
+            binding.osdSeekBar.progress = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
+        } else {
+            binding.osdSeekBar.progress = 0
+        }
+    }
+
+    private fun formatDurationMs(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0) {
+            String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
+    }
+
+    private fun startVodProgressTicker() {
+        if (fullscreenIsLive) return
+        osdHandler.removeCallbacks(vodProgressRunnable)
+        updateVodProgressUi()
+        osdHandler.postDelayed(vodProgressRunnable, 1000L)
+    }
+
+    private fun stopVodProgressTicker() {
+        osdHandler.removeCallbacks(vodProgressRunnable)
     }
 
     private fun loadInitialProfile() {
@@ -218,14 +362,12 @@ class MainActivity : AppCompatActivity() {
                     val lastSig = app.macManager.getLastSyncedSignature()
                     val currentActive = activeProfile ?: app.repository.getActiveProfile()
 
-                    // Never hijack an active manual (non-MAC) session unless user explicitly clicked "Panelden Yenile"
                     val isManualSession = currentActive != null && !currentActive.id.startsWith("mac_")
                     if (isManualSession && !forceReload) {
                         publishMacStatus("Panelde aktif liste var: ${pl.name}")
                         return
                     }
 
-                    // Already synced and active with identical credentials — zero work needed!
                     if (!forceReload &&
                         currentSig == lastSig &&
                         currentActive?.id == expectedProfileId
@@ -288,7 +430,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Stop preview playback when navigating away from Live TV
         if (currentTab == TAB_LIVE && tab != TAB_LIVE && !isFullscreenOpen) {
             app.playerManager.attachToView(null)
             app.playerManager.stopPlayback()
@@ -307,7 +448,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun replaceFragmentInstant(fragment: Fragment) {
-        // commitNow with ZERO transitions/animations for instant TV tab switching
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragmentContainer, fragment)
             .commitNow()
@@ -331,6 +471,7 @@ class MainActivity : AppCompatActivity() {
         isLive: Boolean,
         channelList: List<MediaItemEntity> = emptyList(),
         channelIndex: Int = -1,
+        onChannelChanged: ((MediaItemEntity) -> Unit)? = null,
         onExitReattach: (() -> Unit)? = null
     ) {
         if (isFullscreenOpen) return
@@ -338,6 +479,7 @@ class MainActivity : AppCompatActivity() {
         fullscreenIsLive = isLive
         fullscreenChannelList = channelList
         fullscreenChannelIndex = channelIndex
+        fullscreenOnChannelChanged = onChannelChanged
         fullscreenOnExitReattach = onExitReattach
 
         // Detach preview surface first, then hide mainShell (and its preview SurfaceView)
@@ -350,6 +492,7 @@ class MainActivity : AppCompatActivity() {
         binding.osdTitle.text = title
         binding.osdSubtitle.text = subtitle
         binding.osdBadge.visibility = if (isLive) View.VISIBLE else View.GONE
+        binding.osdVodControls.visibility = if (isLive) View.GONE else View.VISIBLE
         binding.osdControlsHint.text = if (isLive) {
             "Yukarı/Aşağı: Kanal Değiştir  •  OK: Oynat/Duraklat  •  Geri: Listeye Dön"
         } else {
@@ -371,6 +514,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPlayingStarted() {
                 binding.fullscreenErrorBox.visibility = View.GONE
                 binding.fullscreenSpinner.visibility = View.GONE
+                updateVodProgressUi()
             }
         })
 
@@ -388,6 +532,7 @@ class MainActivity : AppCompatActivity() {
         isFullscreenOpen = false
         fullscreenEpgJob?.cancel()
         osdHandler.removeCallbacks(hideOsdRunnable)
+        stopVodProgressTicker()
 
         app.playerManager.attachToView(null)
         binding.fullscreenPlayerView.visibility = View.GONE
@@ -398,6 +543,7 @@ class MainActivity : AppCompatActivity() {
 
         val reattach = fullscreenOnExitReattach
         fullscreenOnExitReattach = null
+        fullscreenOnChannelChanged = null
         if (reattach != null) {
             reattach.invoke()
         } else {
@@ -418,6 +564,9 @@ class MainActivity : AppCompatActivity() {
         binding.osdTitle.text = "${next.num}. ${next.name}"
         binding.osdSubtitle.text = "Yayın açılıyor..."
         showOsdBriefly()
+
+        // Notify LiveTvFragment so last watched channel is persisted & focused when exiting fullscreen
+        fullscreenOnChannelChanged?.invoke(next)
 
         // Reuse existing ExoPlayer directly — zero release/recreate!
         app.playerManager.playStream(next.streamUrl, isLive = true)
@@ -443,11 +592,14 @@ class MainActivity : AppCompatActivity() {
     private fun showOsdBriefly() {
         osdHandler.removeCallbacks(hideOsdRunnable)
         binding.fullscreenOsd.visibility = View.VISIBLE
-        osdHandler.postDelayed(hideOsdRunnable, 4000L)
+        if (!fullscreenIsLive) {
+            startVodProgressTicker()
+        }
+        osdHandler.postDelayed(hideOsdRunnable, 4500L)
     }
 
     /**
-     * 0ms debounce KeyEvent dispatch for TV Remote D-Pad & Channel keys.
+     * 0ms debounce KeyEvent dispatch for TV Remote D-Pad, Seek, Search, Channel, and Double-Back Exit.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (isFullscreenOpen && event.action == KeyEvent.ACTION_DOWN) {
@@ -461,6 +613,9 @@ class MainActivity : AppCompatActivity() {
                     if (fullscreenIsLive) {
                         zapFullscreenChannel(-1)
                         return true
+                    } else {
+                        showOsdBriefly()
+                        return true
                     }
                 }
 
@@ -468,21 +623,22 @@ class MainActivity : AppCompatActivity() {
                     if (fullscreenIsLive) {
                         zapFullscreenChannel(1)
                         return true
-                    }
-                }
-
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (!fullscreenIsLive) {
-                        app.playerManager.seekByMs(-15_000L)
+                    } else {
                         showOsdBriefly()
                         return true
                     }
                 }
 
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
                     if (!fullscreenIsLive) {
-                        app.playerManager.seekByMs(15_000L)
-                        showOsdBriefly()
+                        performVodSeek(-15_000L)
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    if (!fullscreenIsLive) {
+                        performVodSeek(15_000L)
                         return true
                     }
                 }
@@ -492,7 +648,8 @@ class MainActivity : AppCompatActivity() {
                         binding.fullscreenErrorBox.visibility = View.GONE
                         app.playerManager.retryCurrent()
                     } else {
-                        app.playerManager.togglePlayPause()
+                        val playing = app.playerManager.togglePlayPause()
+                        binding.btnOsdPlayPause.text = if (playing) "Duraklat" else "Oynat"
                         showOsdBriefly()
                     }
                     return true
@@ -510,6 +667,18 @@ class MainActivity : AppCompatActivity() {
                 if (current is BackPressHandler && current.onTvBackPressed()) {
                     return true
                 }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressMs <= 2000L) {
+                    finishAffinity()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(
+                        this,
+                        "Çıkmak için tekrar Geri tuşuna basın",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return true
             }
         }
 
@@ -519,6 +688,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         macSyncLoopJob?.cancel()
+        stopVodProgressTicker()
         app.playerManager.player.pause()
     }
 

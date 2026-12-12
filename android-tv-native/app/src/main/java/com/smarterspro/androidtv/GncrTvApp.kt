@@ -6,6 +6,7 @@ import com.smarterspro.androidtv.data.network.MacDeviceManager
 import com.smarterspro.androidtv.data.network.OtaUpdateManager
 import com.smarterspro.androidtv.data.network.XtreamApiClient
 import com.smarterspro.androidtv.data.repository.IptvRepository
+import com.smarterspro.androidtv.data.security.ParentalPinManager
 import com.smarterspro.androidtv.player.SharedPlayerManager
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -26,6 +27,8 @@ class GncrTvApp : Application() {
     lateinit var otaManager: OtaUpdateManager
         private set
     lateinit var macManager: MacDeviceManager
+        private set
+    lateinit var parentalManager: ParentalPinManager
         private set
 
     override fun onCreate() {
@@ -64,6 +67,7 @@ class GncrTvApp : Application() {
         playerManager = SharedPlayerManager(this, playerOkHttpClient)
         otaManager = OtaUpdateManager(this, okHttpClient)
         macManager = MacDeviceManager(this, okHttpClient)
+        parentalManager = ParentalPinManager(this)
     }
 
     override fun onTerminate() {

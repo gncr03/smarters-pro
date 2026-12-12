@@ -74,6 +74,23 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <EditText
+            android:id="@+id/etLiveCategorySearch"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_tv_input"
+            android:hint="Bu kategoride kanal ara..."
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:textColor="@color/tv_text_primary"
+            android:textColorHint="@color/tv_text_muted"
+            android:textSize="12sp" />
+
         <ProgressBar
             android:id="@+id/pbChannelsLoading"
             android:layout_width="28dp"

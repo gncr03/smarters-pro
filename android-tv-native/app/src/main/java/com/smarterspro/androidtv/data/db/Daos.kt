@@ -153,6 +153,48 @@ interface MediaItemDao {
         qUpper: String,
         qTitle: String
     ): Int
+
+    @Query(
+        """
+        SELECT * FROM media_items
+        WHERE profileId = :profileId
+          AND mediaType = :mediaType
+          AND categoryId = :categoryId
+          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+        ORDER BY sortOrder ASC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchInCategory(
+        profileId: String,
+        mediaType: String,
+        categoryId: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM media_items
+        WHERE profileId = :profileId
+          AND mediaType = :mediaType
+          AND categoryId = :categoryId
+          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+        """
+    )
+    suspend fun countSearchInCategory(
+        profileId: String,
+        mediaType: String,
+        categoryId: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String
+    ): Int
 }
 
 @Dao
@@ -219,6 +261,50 @@ interface FavoriteDao {
     )
     suspend fun countFavoriteItems(profileId: String, mediaType: String): Int
 
+    @Query(
+        """
+        SELECT m.* FROM media_items m
+        INNER JOIN favorites f
+            ON m.profileId = f.profileId
+            AND m.mediaType = f.mediaType
+            AND m.streamId = f.streamId
+        WHERE f.profileId = :profileId AND f.mediaType = :mediaType
+          AND (m.name LIKE :qRaw OR m.name LIKE :qLower OR m.name LIKE :qUpper OR m.name LIKE :qTitle)
+        ORDER BY f.addedAt DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchFavoriteItemsPage(
+        profileId: String,
+        mediaType: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String,
+        limit: Int,
+        offset: Int
+    ): List<MediaItemEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM media_items m
+        INNER JOIN favorites f
+            ON m.profileId = f.profileId
+            AND m.mediaType = f.mediaType
+            AND m.streamId = f.streamId
+        WHERE f.profileId = :profileId AND f.mediaType = :mediaType
+          AND (m.name LIKE :qRaw OR m.name LIKE :qLower OR m.name LIKE :qUpper OR m.name LIKE :qTitle)
+        """
+    )
+    suspend fun countSearchFavoriteItems(
+        profileId: String,
+        mediaType: String,
+        qRaw: String,
+        qLower: String,
+        qUpper: String,
+        qTitle: String
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(favorite: FavoriteEntity)
 
@@ -226,5 +312,27 @@ interface FavoriteDao {
     suspend fun delete(profileId: String, mediaType: String, streamId: String)
 
     @Query("DELETE FROM favorites WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: String)
+}
+
+@Dao
+interface LockedItemDao {
+    @Query("SELECT targetId FROM locked_items WHERE profileId = :profileId AND targetType = :targetType AND mediaType = :mediaType")
+    suspend fun getLockedIds(profileId: String, targetType: String, mediaType: String): List<String>
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM locked_items WHERE profileId = :profileId AND targetType = :targetType AND mediaType = :mediaType AND targetId = :targetId)"
+    )
+    suspend fun isLocked(profileId: String, targetType: String, mediaType: String, targetId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: LockedItemEntity)
+
+    @Query(
+        "DELETE FROM locked_items WHERE profileId = :profileId AND targetType = :targetType AND mediaType = :mediaType AND targetId = :targetId"
+    )
+    suspend fun delete(profileId: String, targetType: String, mediaType: String, targetId: String)
+
+    @Query("DELETE FROM locked_items WHERE profileId = :profileId")
     suspend fun deleteForProfile(profileId: String)
 }

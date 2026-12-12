@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -53,8 +54,43 @@ class LoginFragment : Fragment() {
         binding.btnLoginSubmit.setOnClickListener { submitLogin() }
 
         setupMacCard()
+        setupParentalPinCard()
         setMode(false)
         loadProfiles()
+    }
+
+    private fun setupParentalPinCard() {
+        refreshPinUi()
+        binding.btnSetOrChangePin.setOnClickListener {
+            mainActivity.app.parentalManager.promptSetOrChangePin(requireContext()) {
+                refreshPinUi()
+            }
+        }
+        binding.btnClearPin.setOnClickListener {
+            mainActivity.app.parentalManager.promptVerifyPin(
+                context = requireContext(),
+                title = "Şifreyi Kaldır",
+                subtitle = "Ebeveyn şifresini kaldırmak için mevcut şifreyi girin:"
+            ) {
+                mainActivity.app.parentalManager.clearPin()
+                refreshPinUi()
+                Toast.makeText(requireContext(), "Ebeveyn şifresi kaldırıldı.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun refreshPinUi() {
+        val b = _binding ?: return
+        val hasPin = mainActivity.app.parentalManager.hasPin()
+        if (hasPin) {
+            b.tvPinStatus.text = "Ebeveyn şifresi aktif (••••). Kilitli kanal, film ve kategoriler şifre ile korunuyor."
+            b.btnSetOrChangePin.text = "Şifre Değiştir"
+            b.btnClearPin.visibility = View.VISIBLE
+        } else {
+            b.tvPinStatus.text = "Ebeveyn şifresi henüz belirlenmedi. Kanal, film veya kategoriye uzun basarak kilitleyebilirsiniz."
+            b.btnSetOrChangePin.text = "Şifre Belirle"
+            b.btnClearPin.visibility = View.GONE
+        }
     }
 
     private fun setupMacCard() {

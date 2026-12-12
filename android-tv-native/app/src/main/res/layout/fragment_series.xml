@@ -73,6 +73,23 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
+            <EditText
+                android:id="@+id/etSeriesCategorySearch"
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_tv_input"
+                android:hint="Bu kategoride dizi ara..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text_primary"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="12sp" />
+
             <ProgressBar
                 android:id="@+id/pbSeriesLoading"
                 android:layout_width="32dp"

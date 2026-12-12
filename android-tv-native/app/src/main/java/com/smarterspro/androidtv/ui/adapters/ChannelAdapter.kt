@@ -30,6 +30,7 @@ class ChannelAdapter(
         }
 
     private var favoriteIds: Set<String> = emptySet()
+    private var lockedIds: Set<String> = emptySet()
 
     fun setFavoriteIds(ids: Set<String>) {
         favoriteIds = ids
@@ -44,6 +45,19 @@ class ChannelAdapter(
         if (idx >= 0) notifyItemChanged(idx, PAYLOAD_STATE)
     }
 
+    fun setLockedIds(ids: Set<String>) {
+        lockedIds = ids
+        notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE)
+    }
+
+    fun updateSingleLock(streamId: String, isLocked: Boolean) {
+        val mutable = lockedIds.toHashSet()
+        if (isLocked) mutable.add(streamId) else mutable.remove(streamId)
+        lockedIds = mutable
+        val idx = currentList.indexOfFirst { it.streamId == streamId }
+        if (idx >= 0) notifyItemChanged(idx, PAYLOAD_STATE)
+    }
+
     inner class VH(private val binding: ItemChannelBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
@@ -51,6 +65,8 @@ class ChannelAdapter(
             val isPlaying = item.streamId == playingStreamId
             binding.tvChannelSub.text = if (isPlaying) "● Oynatılıyor" else "CANLI"
             binding.root.isSelected = isPlaying
+            binding.tvLockIcon.visibility =
+                if (lockedIds.contains(item.streamId)) View.VISIBLE else View.GONE
             binding.tvFavStar.visibility =
                 if (favoriteIds.contains(item.streamId)) View.VISIBLE else View.GONE
         }
