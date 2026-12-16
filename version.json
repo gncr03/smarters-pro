@@ -1,10 +1,10 @@
 {
-  "versionCode": 17,
-  "versionName": "2.4.0",
+  "versionCode": 18,
+  "versionName": "2.4.1",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
   "apkUrls": {
     "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
     "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
   },
-  "releaseNotes": "2 kez Geri ile çıkış, her kategori içi arama, 4K UHD HEVC yayın desteği, film/dizi ileri-geri sarma çubuğu, son izlenen kanaldan devam etme, uzun basma ile favori/kilit + ebeveyn şifre ayarları ve tam içerik yenileme eklendi."
+  "releaseNotes": "Canlı TV, Filmler ve Diziler kategorilerinin en üstüne 'Kategorilerde ara' arama kutusu ve 'TÜMÜ' seçeneği eklendi."
 }

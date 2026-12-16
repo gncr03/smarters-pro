@@ -237,17 +237,23 @@ class IptvRepository(
         }
 
         val isAll = categoryId == XtreamApiClient.ALL_CATEGORY_ID
+        val fullKey = "${profile.id}_$mediaType"
         var total = if (isAll) {
             db.mediaItemDao().countAll(profile.id, mediaType)
         } else {
             db.mediaItemDao().countByCategory(profile.id, mediaType, categoryId)
         }
 
-        if ((total == 0 || forceRefresh) && pageIndex == 0 && profile.type == "xtream") {
+        val needsRemoteFetch = pageIndex == 0 && profile.type == "xtream" && (
+            total == 0 || forceRefresh || (isAll && !indexedSearchKeys.contains(fullKey))
+        )
+
+        if (needsRemoteFetch) {
             val remote = api.fetchCategoryItems(profile, mediaType, categoryId)
             if (remote.isNotEmpty()) {
                 if (isAll) {
                     db.mediaItemDao().deleteAllForType(profile.id, mediaType)
+                    indexedSearchKeys.add(fullKey)
                 } else {
                     db.mediaItemDao().deleteCategoryItems(profile.id, mediaType, categoryId)
                 }

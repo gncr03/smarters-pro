@@ -16,15 +16,24 @@
         android:orientation="vertical"
         android:padding="8dp">
 
-        <TextView
+        <EditText
+            android:id="@+id/etLiveCategoryFilter"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingStart="8dp"
-            android:paddingBottom="6dp"
-            android:text="@string/categories_title"
-            android:textColor="@color/tv_gold"
+            android:layout_height="38dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_tv_input"
+            android:drawablePadding="8dp"
+            android:hint="Kategorilerde ara"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:textColor="@color/tv_text_primary"
+            android:textColorHint="@color/tv_text_muted"
             android:textSize="13sp"
-            android:textStyle="bold" />
+            app:drawableStartCompat="@drawable/ic_search" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvLiveCategories"

@@ -27,6 +27,7 @@ import com.smarterspro.androidtv.ui.common.TvVerticalLayoutManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.RefreshableScreen {
 
@@ -37,11 +38,13 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private lateinit var categoryAdapter: CategoryAdapter
     private lateinit var posterAdapter: PosterAdapter
 
+    private val allDisplayCategories = ArrayList<CategoryEntity>()
     private val loadedMovies = ArrayList<MediaItemEntity>()
     private val favoriteIds = HashSet<String>()
     private val lockedMovieIds = HashSet<String>()
     private val lockedCategoryIds = HashSet<String>()
     private var selectedCategoryId: String = ""
+    private var categoryFilterQuery: String = ""
     private var categorySearchQuery: String = ""
     private var suppressSearchWatcher: Boolean = false
     private var currentPage: Int = 0
@@ -52,6 +55,7 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private var pageLoadJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var detailJob: Job? = null
+    private val trLocale = Locale("tr", "TR")
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -111,6 +115,28 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     }
 
     private fun setupCategorySearch() {
+        binding.etMovieCategoryFilter.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim().orEmpty()
+                if (q == categoryFilterQuery) return
+                categoryFilterQuery = q
+                applyCategoryFilter()
+            }
+        })
+
+        binding.etMovieCategoryFilter.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                categoryFilterQuery = binding.etMovieCategoryFilter.text?.toString()?.trim().orEmpty()
+                applyCategoryFilter()
+                binding.rvMovieCategories.requestFocus()
+                true
+            } else {
+                false
+            }
+        }
+
         binding.etMovieCategorySearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -162,9 +188,11 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
             val cats = mainActivity.app.repository.getCategories(profile, "vod")
             if (_binding == null) return@launch
             val display = buildDisplayCategories(profile.id, cats)
-            categoryAdapter.submitList(display) {
+            allDisplayCategories.clear()
+            allDisplayCategories.addAll(display)
+            categoryAdapter.submitList(filterCategories(categoryFilterQuery)) {
                 if (_binding != null && display.isNotEmpty()) {
-                    val firstUnlocked = display.drop(1).firstOrNull { !lockedCategoryIds.contains(it.categoryId) }
+                    val firstUnlocked = cats.firstOrNull { !lockedCategoryIds.contains(it.categoryId) }
                         ?: display.first()
                     selectCategory(firstUnlocked)
                 }
@@ -178,10 +206,12 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
         val cats = mainActivity.app.repository.getCategories(profile, "vod", forceRefresh = true)
         if (_binding == null) return
         val display = buildDisplayCategories(profile.id, cats)
+        allDisplayCategories.clear()
+        allDisplayCategories.addAll(display)
         val target = display.firstOrNull { it.categoryId == selectedCategoryId }
-            ?: display.drop(1).firstOrNull()
+            ?: cats.firstOrNull { !lockedCategoryIds.contains(it.categoryId) }
             ?: display.first()
-        categoryAdapter.submitList(display) {
+        categoryAdapter.submitList(filterCategories(categoryFilterQuery)) {
             if (_binding != null) {
                 selectCategory(target, forceRefresh = true)
             }
@@ -204,30 +234,35 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     }
 
     private fun buildDisplayCategories(profileId: String, cats: List<CategoryEntity>): List<CategoryEntity> {
+        val allCat = CategoryEntity(
+            profileId = profileId,
+            mediaType = "vod",
+            categoryId = XtreamApiClient.ALL_CATEGORY_ID,
+            categoryName = "TÜMÜ",
+            sortOrder = -2
+        )
         val favCat = CategoryEntity(
             profileId = profileId,
             mediaType = "vod",
             categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
-            categoryName = "★ Favoriler",
+            categoryName = "★ FAVORİLER",
             sortOrder = -1
         )
-        val regular = if (cats.isNotEmpty()) {
-            cats
-        } else {
-            listOf(
-                CategoryEntity(
-                    profileId = profileId,
-                    mediaType = "vod",
-                    categoryId = XtreamApiClient.ALL_CATEGORY_ID,
-                    categoryName = "Tüm Filmler",
-                    sortOrder = 0
-                )
-            )
-        }
-        return ArrayList<CategoryEntity>(regular.size + 1).apply {
+        return ArrayList<CategoryEntity>(cats.size + 2).apply {
+            add(allCat)
             add(favCat)
-            addAll(regular)
+            addAll(cats)
         }
+    }
+
+    private fun filterCategories(query: String): List<CategoryEntity> {
+        if (query.isBlank()) return ArrayList(allDisplayCategories)
+        val q = query.lowercase(trLocale)
+        return allDisplayCategories.filter { it.categoryName.lowercase(trLocale).contains(q) }
+    }
+
+    private fun applyCategoryFilter() {
+        categoryAdapter.submitList(filterCategories(categoryFilterQuery))
     }
 
     private fun handleCategoryClicked(cat: CategoryEntity) {
@@ -245,8 +280,10 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     }
 
     private fun handleCategoryLongPressed(cat: CategoryEntity) {
-        if (cat.categoryId == IptvRepository.FAVORITES_CATEGORY_ID) {
-            Toast.makeText(requireContext(), "Favoriler kategorisi kilitlenemez.", Toast.LENGTH_SHORT).show()
+        if (cat.categoryId == IptvRepository.FAVORITES_CATEGORY_ID ||
+            cat.categoryId == XtreamApiClient.ALL_CATEGORY_ID
+        ) {
+            Toast.makeText(requireContext(), "Bu bölüm kilitlenemez.", Toast.LENGTH_SHORT).show()
             return
         }
         val isLocked = lockedCategoryIds.contains(cat.categoryId)

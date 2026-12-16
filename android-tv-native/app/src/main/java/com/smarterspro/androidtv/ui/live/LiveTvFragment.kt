@@ -40,11 +40,13 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
     private lateinit var categoryAdapter: CategoryAdapter
     private lateinit var channelAdapter: ChannelAdapter
 
+    private val allDisplayCategories = ArrayList<CategoryEntity>()
     private val loadedChannels = ArrayList<MediaItemEntity>()
     private val favoriteIds = HashSet<String>()
     private val lockedChannelIds = HashSet<String>()
     private val lockedCategoryIds = HashSet<String>()
     private var selectedCategoryId: String = ""
+    private var categoryFilterQuery: String = ""
     private var categorySearchQuery: String = ""
     private var currentPage: Int = 0
     private var totalInCategory: Int = 0
@@ -60,6 +62,7 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
     private var pageLoadJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var epgJob: Job? = null
+    private val trLocale = Locale("tr", "TR")
     private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     override fun onCreateView(
@@ -133,6 +136,28 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
     }
 
     private fun setupCategorySearch() {
+        binding.etLiveCategoryFilter.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim().orEmpty()
+                if (q == categoryFilterQuery) return
+                categoryFilterQuery = q
+                applyCategoryFilter()
+            }
+        })
+
+        binding.etLiveCategoryFilter.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                categoryFilterQuery = binding.etLiveCategoryFilter.text?.toString()?.trim().orEmpty()
+                applyCategoryFilter()
+                binding.rvLiveCategories.requestFocus()
+                true
+            } else {
+                false
+            }
+        }
+
         binding.etLiveCategorySearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -220,37 +245,14 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
             val cats = mainActivity.app.repository.getCategories(profile, "live", forceRefresh)
             if (_binding == null) return@launch
 
-            val favCategory = CategoryEntity(
-                profileId = profile.id,
-                mediaType = "live",
-                categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
-                categoryName = "★ Favoriler",
-                sortOrder = -1
-            )
-
-            val regularCats = if (cats.isNotEmpty()) {
-                cats
-            } else {
-                listOf(
-                    CategoryEntity(
-                        profileId = profile.id,
-                        mediaType = "live",
-                        categoryId = XtreamApiClient.ALL_CATEGORY_ID,
-                        categoryName = "Tüm Kanallar",
-                        sortOrder = 0
-                    )
-                )
-            }
-
-            val displayCats = ArrayList<CategoryEntity>(regularCats.size + 1).apply {
-                add(favCategory)
-                addAll(regularCats)
-            }
+            val displayCats = buildDisplayCategories(profile.id, cats)
+            allDisplayCategories.clear()
+            allDisplayCategories.addAll(displayCats)
 
             val savedCatId = mainActivity.app.parentalManager.getLastLiveCategory(profile.id)
             val savedStreamId = mainActivity.app.parentalManager.getLastLiveStreamId(profile.id)
 
-            categoryAdapter.submitList(displayCats) {
+            categoryAdapter.submitList(filterCategories(categoryFilterQuery)) {
                 if (_binding != null && displayCats.isNotEmpty()) {
                     val keepCurrent = displayCats.firstOrNull { it.categoryId == selectedCategoryId }
                     val savedCat = if (!savedCatId.isNullOrBlank() && !lockedCategoryIds.contains(savedCatId)) {
@@ -258,8 +260,8 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
                     } else {
                         null
                     }
-                    val firstUnlocked = regularCats.firstOrNull { !lockedCategoryIds.contains(it.categoryId) }
-                        ?: regularCats.first()
+                    val firstUnlocked = cats.firstOrNull { !lockedCategoryIds.contains(it.categoryId) }
+                        ?: displayCats.first()
                     val initial = keepCurrent ?: savedCat ?: firstUnlocked
                     if (keepCurrent == null && savedCat != null && !savedStreamId.isNullOrBlank()) {
                         pendingResumeStreamId = savedStreamId
@@ -288,37 +290,50 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
         channelAdapter.setLockedIds(lockedChannelIds)
         categoryAdapter.setLockedCategoryIds(lockedCategoryIds)
 
-        val favCategory = CategoryEntity(
-            profileId = profile.id,
-            mediaType = "live",
-            categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
-            categoryName = "★ Favoriler",
-            sortOrder = -1
-        )
-        val regularCats = if (cats.isNotEmpty()) {
-            cats
-        } else {
-            listOf(
-                CategoryEntity(
-                    profileId = profile.id,
-                    mediaType = "live",
-                    categoryId = XtreamApiClient.ALL_CATEGORY_ID,
-                    categoryName = "Tüm Kanallar",
-                    sortOrder = 0
-                )
-            )
-        }
-        val displayCats = ArrayList<CategoryEntity>(regularCats.size + 1).apply {
-            add(favCategory)
-            addAll(regularCats)
-        }
+        val displayCats = buildDisplayCategories(profile.id, cats)
+        allDisplayCategories.clear()
+        allDisplayCategories.addAll(displayCats)
 
-        val target = displayCats.firstOrNull { it.categoryId == selectedCategoryId } ?: regularCats.first()
-        categoryAdapter.submitList(displayCats) {
+        val target = displayCats.firstOrNull { it.categoryId == selectedCategoryId }
+            ?: cats.firstOrNull { !lockedCategoryIds.contains(it.categoryId) }
+            ?: displayCats.first()
+        categoryAdapter.submitList(filterCategories(categoryFilterQuery)) {
             if (_binding != null) {
                 selectCategory(target, forceRefresh = true)
             }
         }
+    }
+
+    private fun buildDisplayCategories(profileId: String, cats: List<CategoryEntity>): List<CategoryEntity> {
+        val allCategory = CategoryEntity(
+            profileId = profileId,
+            mediaType = "live",
+            categoryId = XtreamApiClient.ALL_CATEGORY_ID,
+            categoryName = "TÜMÜ",
+            sortOrder = -2
+        )
+        val favCategory = CategoryEntity(
+            profileId = profileId,
+            mediaType = "live",
+            categoryId = IptvRepository.FAVORITES_CATEGORY_ID,
+            categoryName = "★ FAVORİLER",
+            sortOrder = -1
+        )
+        return ArrayList<CategoryEntity>(cats.size + 2).apply {
+            add(allCategory)
+            add(favCategory)
+            addAll(cats)
+        }
+    }
+
+    private fun filterCategories(query: String): List<CategoryEntity> {
+        if (query.isBlank()) return ArrayList(allDisplayCategories)
+        val q = query.lowercase(trLocale)
+        return allDisplayCategories.filter { it.categoryName.lowercase(trLocale).contains(q) }
+    }
+
+    private fun applyCategoryFilter() {
+        categoryAdapter.submitList(filterCategories(categoryFilterQuery))
     }
 
     private fun handleCategoryClicked(category: CategoryEntity) {
@@ -336,8 +351,10 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
     }
 
     private fun handleCategoryLongPressed(category: CategoryEntity) {
-        if (category.categoryId == IptvRepository.FAVORITES_CATEGORY_ID) {
-            Toast.makeText(requireContext(), "Favoriler kategorisi kilitlenemez.", Toast.LENGTH_SHORT).show()
+        if (category.categoryId == IptvRepository.FAVORITES_CATEGORY_ID ||
+            category.categoryId == XtreamApiClient.ALL_CATEGORY_ID
+        ) {
+            Toast.makeText(requireContext(), "Bu bölüm kilitlenemez.", Toast.LENGTH_SHORT).show()
             return
         }
         val isLocked = lockedCategoryIds.contains(category.categoryId)
