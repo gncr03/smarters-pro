@@ -218,6 +218,49 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Locked state for Xtream Codes API (requires access PIN 2189) -->
+            <LinearLayout
+                android:id="@+id/xtreamLockBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@color/tv_surface_elevated"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🔒 Xtream Girişi Şifre Korumalı"
+                    android:textColor="@color/tv_gold"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Xtream Codes API giriş ekranını açmak için erişim şifresini girin."
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnUnlockXtream"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_tv_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="22dp"
+                    android:paddingEnd="22dp"
+                    android:text="🔓 Şifre Girerek Aç"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <EditText
                 android:id="@+id/etProfileName"
                 android:layout_width="match_parent"

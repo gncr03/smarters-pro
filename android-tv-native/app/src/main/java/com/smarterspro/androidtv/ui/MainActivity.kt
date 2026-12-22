@@ -20,6 +20,7 @@ import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
 import com.smarterspro.androidtv.data.db.ReminderEntity
 import com.smarterspro.androidtv.data.network.MacFetchResult
+import com.smarterspro.androidtv.data.playback.WatchProgressManager
 import com.smarterspro.androidtv.databinding.ActivityMainBinding
 import com.smarterspro.androidtv.player.SharedPlayerManager
 import com.smarterspro.androidtv.ui.live.LiveTvFragment
@@ -71,7 +72,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var fullscreenProgressKey: String? = null
     private var fullscreenEpgJob: Job? = null
+    private var progressSaveJob: Job? = null
     private var macSyncLoopJob: Job? = null
     private var reminderLoopJob: Job? = null
     private var isMacSyncing: Boolean = false
@@ -254,6 +257,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnOsdPlayPause.setOnClickListener {
             val playing = app.playerManager.togglePlayPause()
             binding.btnOsdPlayPause.text = if (playing) "Duraklat" else "Oynat"
+            if (!playing) saveCurrentVodProgressNow()
             showOsdBriefly()
         }
 
@@ -279,6 +283,7 @@ class MainActivity : AppCompatActivity() {
                 if (!fullscreenIsLive && dur > 0 && seekBar != null) {
                     val targetMs = (dur * seekBar.progress) / 1000L
                     app.playerManager.seekToMs(targetMs)
+                    saveCurrentVodProgressNow()
                 }
                 showOsdBriefly()
             }
@@ -292,6 +297,7 @@ class MainActivity : AppCompatActivity() {
         val sign = if (deltaSec > 0) "+${deltaSec}sn" else "${deltaSec}sn"
         binding.osdSubtitle.text = "$sign  •  ${formatDurationMs(newPos)} / ${formatDurationMs(dur)}"
         updateVodProgressUi()
+        saveCurrentVodProgressNow()
         showOsdBriefly()
     }
 
@@ -531,6 +537,71 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * Checks saved watch progress for a Movie or Series Episode.
+     * If partially watched, prompts the user to Resume from where they left off or Restart from 00:00.
+     */
+    fun playVodWithResumePrompt(
+        mediaKey: String,
+        title: String,
+        subtitle: String,
+        streamUrl: String,
+        onExit: (() -> Unit)? = null
+    ) {
+        val profile = activeProfile
+        val saved = if (profile != null) {
+            app.watchProgressManager.getProgress(profile.id, mediaKey)
+        } else {
+            null
+        }
+        val exitCallback: () -> Unit = {
+            app.playerManager.stopPlayback()
+            onExit?.invoke()
+        }
+        if (saved != null) {
+            app.watchProgressManager.showResumeOrRestartDialog(
+                context = this,
+                title = title,
+                progress = saved,
+                onResume = { resumePosMs ->
+                    openFullscreenPlayer(
+                        title = title,
+                        subtitle = subtitle.ifBlank { "Kaldığı yerden: ${WatchProgressManager.formatTime(resumePosMs)}" },
+                        streamUrl = streamUrl,
+                        isLive = false,
+                        progressKey = mediaKey,
+                        startPositionMs = resumePosMs,
+                        onExitReattach = exitCallback
+                    )
+                },
+                onRestart = {
+                    if (profile != null) {
+                        app.watchProgressManager.clearProgress(profile.id, mediaKey)
+                    }
+                    openFullscreenPlayer(
+                        title = title,
+                        subtitle = subtitle,
+                        streamUrl = streamUrl,
+                        isLive = false,
+                        progressKey = mediaKey,
+                        startPositionMs = 0L,
+                        onExitReattach = exitCallback
+                    )
+                }
+            )
+        } else {
+            openFullscreenPlayer(
+                title = title,
+                subtitle = subtitle,
+                streamUrl = streamUrl,
+                isLive = false,
+                progressKey = mediaKey,
+                startPositionMs = 0L,
+                onExitReattach = exitCallback
+            )
+        }
+    }
+
+    /**
      * Opens Fullscreen Player reusing the exact same ExoPlayer instance (0 teardown, <300ms start).
      */
     fun openFullscreenPlayer(
@@ -541,11 +612,14 @@ class MainActivity : AppCompatActivity() {
         channelList: List<MediaItemEntity> = emptyList(),
         channelIndex: Int = -1,
         onChannelChanged: ((MediaItemEntity) -> Unit)? = null,
-        onExitReattach: (() -> Unit)? = null
+        onExitReattach: (() -> Unit)? = null,
+        progressKey: String? = null,
+        startPositionMs: Long = 0L
     ) {
         if (isFullscreenOpen) return
         isFullscreenOpen = true
         fullscreenIsLive = isLive
+        fullscreenProgressKey = if (isLive) null else progressKey
         fullscreenChannelList = channelList
         fullscreenChannelIndex = channelIndex
         fullscreenOnChannelChanged = onChannelChanged
@@ -604,15 +678,49 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
                 }
             }
+
+            override fun onPlaybackEnded() {
+                val key = fullscreenProgressKey
+                val pid = activeProfile?.id
+                if (!fullscreenIsLive && !key.isNullOrBlank() && !pid.isNullOrBlank()) {
+                    app.watchProgressManager.clearProgress(pid, key)
+                }
+            }
         })
 
         app.playerManager.attachToView(binding.fullscreenPlayerView)
-        app.playerManager.playStream(streamUrl, isLive)
+        app.playerManager.playStream(
+            url = streamUrl,
+            isLive = isLive,
+            forceRestart = !isLive,
+            startPositionMs = if (isLive) 0L else startPositionMs
+        )
+        startVodProgressSaveLoop()
         showOsdBriefly()
 
         if (isLive && channelIndex in channelList.indices) {
             loadFullscreenEpgAsync(channelList[channelIndex])
         }
+    }
+
+    private fun startVodProgressSaveLoop() {
+        progressSaveJob?.cancel()
+        if (fullscreenIsLive || fullscreenProgressKey.isNullOrBlank()) return
+        progressSaveJob = lifecycleScope.launch {
+            while (isActive && isFullscreenOpen && !fullscreenIsLive) {
+                delay(5_000L)
+                saveCurrentVodProgressNow()
+            }
+        }
+    }
+
+    private fun saveCurrentVodProgressNow() {
+        if (!isFullscreenOpen || fullscreenIsLive) return
+        val key = fullscreenProgressKey ?: return
+        val pid = activeProfile?.id ?: return
+        val pos = app.playerManager.currentPositionMs()
+        val dur = app.playerManager.durationMs()
+        app.watchProgressManager.saveProgress(pid, key, pos, dur)
     }
 
     private fun updateFullscreenQualityBadge(
@@ -703,6 +811,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeFullscreenPlayer() {
         if (!isFullscreenOpen) return
+        saveCurrentVodProgressNow()
+        progressSaveJob?.cancel()
+        fullscreenProgressKey = null
         isFullscreenOpen = false
         fullscreenEpgJob?.cancel()
         osdHandler.removeCallbacks(hideOsdRunnable)
@@ -827,6 +938,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         val playing = app.playerManager.togglePlayPause()
                         binding.btnOsdPlayPause.text = if (playing) "Duraklat" else "Oynat"
+                        if (!playing) saveCurrentVodProgressNow()
                         showOsdBriefly()
                     }
                     return true
@@ -864,6 +976,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        saveCurrentVodProgressNow()
+        progressSaveJob?.cancel()
         macSyncLoopJob?.cancel()
         reminderLoopJob?.cancel()
         stopVodProgressTicker()

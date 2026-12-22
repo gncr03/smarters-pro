@@ -17,6 +17,8 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.smarterspro.androidtv.R
 import com.smarterspro.androidtv.data.db.MediaItemEntity
+import com.smarterspro.androidtv.data.db.SeriesEpisodeModel
+import com.smarterspro.androidtv.data.playback.WatchProgressManager
 import com.smarterspro.androidtv.databinding.FragmentSearchBinding
 import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.EpisodeAdapter
@@ -45,6 +47,7 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
 
     private var selectedMovie: MediaItemEntity? = null
     private var selectedSeries: MediaItemEntity? = null
+    private var currentEpisodes: List<SeriesEpisodeModel> = emptyList()
 
     private var typingSearchJob: Job? = null
     private var pageLoadJob: Job? = null
@@ -100,12 +103,19 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
         }
 
         episodeAdapter = EpisodeAdapter { ep ->
-            val seriesName = selectedSeries?.name.orEmpty()
-            mainActivity.openFullscreenPlayer(
+            val series = selectedSeries
+            val seriesName = series?.name.orEmpty()
+            val seriesId = series?.streamId.orEmpty()
+            mainActivity.playVodWithResumePrompt(
+                mediaKey = WatchProgressManager.episodeKey(seriesId, ep.id, ep.streamUrl),
                 title = "$seriesName - S${ep.seasonNum} B${ep.episodeNum}",
                 subtitle = ep.title,
                 streamUrl = ep.streamUrl,
-                isLive = false
+                onExit = {
+                    if (_binding != null && selectedSeries?.streamId == seriesId) {
+                        refreshEpisodeProgressBadges(seriesId, currentEpisodes)
+                    }
+                }
             )
         }
         binding.rvSearchEpisodes.apply {
@@ -167,15 +177,34 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private fun setupDetailOverlays() {
         binding.btnPlayMovie.setOnClickListener {
             val movie = selectedMovie ?: return@setOnClickListener
-            mainActivity.openFullscreenPlayer(
+            mainActivity.playVodWithResumePrompt(
+                mediaKey = WatchProgressManager.movieKey(movie.streamId),
                 title = movie.name,
                 subtitle = binding.tvDetailMeta.text?.toString().orEmpty(),
                 streamUrl = movie.streamUrl,
-                isLive = false
+                onExit = {
+                    if (_binding != null && selectedMovie?.streamId == movie.streamId) {
+                        refreshMoviePlayButtonLabel(movie)
+                    }
+                }
             )
         }
         binding.btnCloseMovieDetail.setOnClickListener { closeMovieOverlay() }
         binding.btnCloseSeriesDetail.setOnClickListener { closeSeriesOverlay() }
+    }
+
+    private fun refreshMoviePlayButtonLabel(movie: MediaItemEntity) {
+        val pid = mainActivity.activeProfile?.id
+        val saved = if (!pid.isNullOrBlank()) {
+            mainActivity.app.watchProgressManager.getProgress(pid, WatchProgressManager.movieKey(movie.streamId))
+        } else {
+            null
+        }
+        binding.btnPlayMovie.text = if (saved != null) {
+            "▶ Devam Et (${WatchProgressManager.formatTime(saved.positionMs)})"
+        } else {
+            "▶ Filmi Oynat"
+        }
     }
 
     private fun switchFilter(newFilter: String?) {
@@ -362,6 +391,7 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
         binding.tvDetailTitle.text = movie.name
         binding.tvDetailMeta.text = if (movie.rating.isNotBlank()) "★ ${movie.rating}" else ""
         binding.tvDetailPlot.text = movie.plot.ifBlank { "Film bilgileri yükleniyor..." }
+        refreshMoviePlayButtonLabel(movie)
         binding.movieDetailOverlay.visibility = View.VISIBLE
         binding.btnPlayMovie.requestFocus()
 
@@ -419,6 +449,8 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
                 val detail = mainActivity.app.repository.getSeriesDetail(profile, series.streamId)
                 if (_binding == null || selectedSeries?.streamId != series.streamId) return@launch
                 binding.tvSeriesDetailPlot.text = detail.plot.ifBlank { series.plot }
+                currentEpisodes = detail.episodes
+                refreshEpisodeProgressBadges(series.streamId, detail.episodes)
                 episodeAdapter.submitList(detail.episodes) {
                     if (_binding != null && detail.episodes.isNotEmpty()) {
                         binding.rvSearchEpisodes.requestFocus()
@@ -432,6 +464,21 @@ class SearchFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
                 _binding?.pbEpisodesLoading?.visibility = View.GONE
             }
         }
+    }
+
+    private fun refreshEpisodeProgressBadges(seriesId: String, episodes: List<SeriesEpisodeModel>) {
+        val pid = mainActivity.activeProfile?.id ?: return
+        val map = HashMap<String, Long>()
+        for (ep in episodes) {
+            val saved = mainActivity.app.watchProgressManager.getProgress(
+                pid,
+                WatchProgressManager.episodeKey(seriesId, ep.id, ep.streamUrl)
+            )
+            if (saved != null) {
+                map[ep.id] = saved.positionMs
+            }
+        }
+        episodeAdapter.setProgressMap(map)
     }
 
     private fun closeSeriesOverlay() {

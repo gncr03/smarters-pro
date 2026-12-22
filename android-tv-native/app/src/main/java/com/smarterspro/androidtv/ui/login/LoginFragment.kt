@@ -1,13 +1,22 @@
 package com.smarterspro.androidtv.ui.login
 
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.smarterspro.androidtv.R
 import com.smarterspro.androidtv.databinding.FragmentLoginBinding
 import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.ProfileAdapter
@@ -21,6 +30,7 @@ class LoginFragment : Fragment() {
 
     private lateinit var profileAdapter: ProfileAdapter
     private var isM3uMode: Boolean = false
+    private var isXtreamUnlocked: Boolean = false
     private var isSubmitting: Boolean = false
 
     override fun onCreateView(
@@ -49,7 +59,15 @@ class LoginFragment : Fragment() {
             itemAnimator = null
         }
 
-        binding.btnModeXtream.setOnClickListener { setMode(false) }
+        binding.btnModeXtream.setOnClickListener {
+            if (!isXtreamUnlocked) {
+                setMode(false)
+                promptUnlockXtream()
+            } else {
+                setMode(false)
+            }
+        }
+        binding.btnUnlockXtream.setOnClickListener { promptUnlockXtream() }
         binding.btnModeM3u.setOnClickListener { setMode(true) }
         binding.btnLoginSubmit.setOnClickListener { submitLogin() }
 
@@ -137,10 +155,83 @@ class LoginFragment : Fragment() {
 
     private fun setMode(m3u: Boolean) {
         isM3uMode = m3u
+        val showXtreamLock = !m3u && !isXtreamUnlocked
         binding.btnModeXtream.isSelected = !m3u
         binding.btnModeM3u.isSelected = m3u
-        binding.xtreamFields.visibility = if (m3u) View.GONE else View.VISIBLE
+        binding.btnModeXtream.text = if (isXtreamUnlocked) "Xtream Codes API" else "🔒 Xtream Codes API"
+
+        binding.xtreamLockBox.visibility = if (showXtreamLock) View.VISIBLE else View.GONE
+        binding.etProfileName.visibility = if (showXtreamLock) View.GONE else View.VISIBLE
+        binding.xtreamFields.visibility = if (!m3u && isXtreamUnlocked) View.VISIBLE else View.GONE
         binding.etM3uUrl.visibility = if (m3u) View.VISIBLE else View.GONE
+        binding.btnLoginSubmit.visibility = if (showXtreamLock) View.GONE else View.VISIBLE
+        if (showXtreamLock) {
+            binding.tvLoginStatus.visibility = View.GONE
+        }
+    }
+
+    private fun promptUnlockXtream(onUnlocked: (() -> Unit)? = null) {
+        val ctx = context ?: return
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * ctx.resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val input = EditText(ctx).apply {
+            hint = "Erişim şifresini girin"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(8))
+            gravity = Gravity.CENTER
+            textSize = 18f
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setTextColor(ContextCompat.getColor(ctx, R.color.tv_text_primary))
+            setHintTextColor(ContextCompat.getColor(ctx, R.color.tv_text_muted))
+            setBackgroundResource(R.drawable.bg_tv_input)
+            val hPad = (14 * ctx.resources.displayMetrics.density).toInt()
+            val vPad = (10 * ctx.resources.displayMetrics.density).toInt()
+            setPadding(hPad, vPad, hPad, vPad)
+        }
+        container.addView(input)
+
+        val dialog = AlertDialog.Builder(ctx, R.style.Theme_GncrTv_Dialog)
+            .setTitle("🔒 Xtream Giriş Şifresi")
+            .setMessage("Xtream Codes girişini açmak için şifreyi girin:")
+            .setView(container)
+            .setPositiveButton("Giriş", null)
+            .setNegativeButton("İptal", null)
+            .create()
+
+        fun verify() {
+            val entered = input.text?.toString()?.trim().orEmpty()
+            if (entered == XTREAM_ACCESS_PIN) {
+                isXtreamUnlocked = true
+                dialog.dismiss()
+                if (_binding != null) {
+                    setMode(false)
+                    binding.etProfileName.requestFocus()
+                }
+                Toast.makeText(ctx, "Xtream girişi açıldı.", Toast.LENGTH_SHORT).show()
+                onUnlocked?.invoke()
+            } else {
+                input.setText("")
+                Toast.makeText(ctx, "Hatalı şifre! Tekrar deneyin.", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                verify()
+                true
+            } else {
+                false
+            }
+        }
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { verify() }
+            input.requestFocus()
+        }
+        dialog.show()
     }
 
     private fun loadProfiles() {
@@ -154,6 +245,10 @@ class LoginFragment : Fragment() {
 
     private fun submitLogin() {
         if (isSubmitting) return
+        if (!isM3uMode && !isXtreamUnlocked) {
+            promptUnlockXtream { submitLogin() }
+            return
+        }
         val name = binding.etProfileName.text?.toString().orEmpty().trim()
         val server = binding.etServerUrl.text?.toString().orEmpty().trim()
         val user = binding.etUsername.text?.toString().orEmpty().trim()
@@ -209,5 +304,9 @@ class LoginFragment : Fragment() {
     override fun onDestroyView() {
         _binding = null
         super.onDestroyView()
+    }
+
+    companion object {
+        private const val XTREAM_ACCESS_PIN = "2189"
     }
 }

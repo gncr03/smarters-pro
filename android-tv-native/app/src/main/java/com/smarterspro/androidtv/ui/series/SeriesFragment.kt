@@ -14,7 +14,9 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
+import com.smarterspro.androidtv.data.db.SeriesEpisodeModel
 import com.smarterspro.androidtv.data.network.XtreamApiClient
+import com.smarterspro.androidtv.data.playback.WatchProgressManager
 import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.data.search.TurkishSearchNormalizer
 import com.smarterspro.androidtv.databinding.FragmentSeriesBinding
@@ -51,6 +53,7 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private var totalInCategory: Int = 0
     private var isLoadingPage: Boolean = false
     private var selectedSeries: MediaItemEntity? = null
+    private var currentEpisodes: List<SeriesEpisodeModel> = emptyList()
 
     private var pageLoadJob: Job? = null
     private var searchDebounceJob: Job? = null
@@ -114,12 +117,19 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
         }
 
         episodeAdapter = EpisodeAdapter { ep ->
-            val seriesName = selectedSeries?.name.orEmpty()
-            mainActivity.openFullscreenPlayer(
+            val series = selectedSeries
+            val seriesName = series?.name.orEmpty()
+            val seriesId = series?.streamId.orEmpty()
+            mainActivity.playVodWithResumePrompt(
+                mediaKey = WatchProgressManager.episodeKey(seriesId, ep.id, ep.streamUrl),
                 title = "$seriesName - S${ep.seasonNum} B${ep.episodeNum}",
                 subtitle = ep.title,
                 streamUrl = ep.streamUrl,
-                isLive = false
+                onExit = {
+                    if (_binding != null && selectedSeries?.streamId == seriesId) {
+                        refreshEpisodeProgressBadges(seriesId, currentEpisodes)
+                    }
+                }
             )
         }
         binding.rvEpisodes.apply {
@@ -448,6 +458,8 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
                 val detail = mainActivity.app.repository.getSeriesDetail(profile, series.streamId)
                 if (_binding == null || selectedSeries?.streamId != series.streamId) return@launch
                 binding.tvSeriesDetailPlot.text = detail.plot.ifBlank { series.plot }
+                currentEpisodes = detail.episodes
+                refreshEpisodeProgressBadges(series.streamId, detail.episodes)
                 episodeAdapter.submitList(detail.episodes) {
                     if (_binding != null && detail.episodes.isNotEmpty()) {
                         binding.rvEpisodes.requestFocus()
@@ -461,6 +473,21 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
                 _binding?.pbEpisodesLoading?.visibility = View.GONE
             }
         }
+    }
+
+    private fun refreshEpisodeProgressBadges(seriesId: String, episodes: List<SeriesEpisodeModel>) {
+        val pid = mainActivity.activeProfile?.id ?: return
+        val map = HashMap<String, Long>()
+        for (ep in episodes) {
+            val saved = mainActivity.app.watchProgressManager.getProgress(
+                pid,
+                WatchProgressManager.episodeKey(seriesId, ep.id, ep.streamUrl)
+            )
+            if (saved != null) {
+                map[ep.id] = saved.positionMs
+            }
+        }
+        episodeAdapter.setProgressMap(map)
     }
 
     private fun closeSeriesOverlay() {

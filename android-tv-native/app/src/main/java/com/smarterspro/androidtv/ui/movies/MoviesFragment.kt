@@ -18,6 +18,7 @@ import com.smarterspro.androidtv.R
 import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.network.XtreamApiClient
+import com.smarterspro.androidtv.data.playback.WatchProgressManager
 import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.data.search.TurkishSearchNormalizer
 import com.smarterspro.androidtv.databinding.FragmentMoviesBinding
@@ -170,15 +171,34 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
     private fun setupDetailActions() {
         binding.btnPlayMovie.setOnClickListener {
             val movie = selectedMovie ?: return@setOnClickListener
-            mainActivity.openFullscreenPlayer(
+            mainActivity.playVodWithResumePrompt(
+                mediaKey = WatchProgressManager.movieKey(movie.streamId),
                 title = movie.name,
                 subtitle = binding.tvDetailMeta.text?.toString().orEmpty(),
                 streamUrl = movie.streamUrl,
-                isLive = false
+                onExit = {
+                    if (_binding != null && selectedMovie?.streamId == movie.streamId) {
+                        refreshMoviePlayButtonLabel(movie)
+                    }
+                }
             )
         }
         binding.btnCloseDetail.setOnClickListener {
             closeDetailOverlay()
+        }
+    }
+
+    private fun refreshMoviePlayButtonLabel(movie: MediaItemEntity) {
+        val pid = mainActivity.activeProfile?.id
+        val saved = if (!pid.isNullOrBlank()) {
+            mainActivity.app.watchProgressManager.getProgress(pid, WatchProgressManager.movieKey(movie.streamId))
+        } else {
+            null
+        }
+        binding.btnPlayMovie.text = if (saved != null) {
+            "▶ Devam Et (${WatchProgressManager.formatTime(saved.positionMs)})"
+        } else {
+            "▶ Filmi Oynat"
         }
     }
 
@@ -437,6 +457,7 @@ class MoviesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
         binding.tvDetailTitle.text = movie.name
         binding.tvDetailMeta.text = if (movie.rating.isNotBlank()) "★ ${movie.rating}" else ""
         binding.tvDetailPlot.text = movie.plot.ifBlank { "Film bilgileri yükleniyor..." }
+        refreshMoviePlayButtonLabel(movie)
         binding.movieDetailOverlay.visibility = View.VISIBLE
         binding.btnPlayMovie.requestFocus()
 

@@ -5,6 +5,7 @@ import com.smarterspro.androidtv.data.db.AppDatabase
 import com.smarterspro.androidtv.data.network.MacDeviceManager
 import com.smarterspro.androidtv.data.network.OtaUpdateManager
 import com.smarterspro.androidtv.data.network.XtreamApiClient
+import com.smarterspro.androidtv.data.playback.WatchProgressManager
 import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.data.security.ParentalPinManager
 import com.smarterspro.androidtv.player.SharedPlayerManager
@@ -32,6 +33,8 @@ class GncrTvApp : Application() {
     lateinit var macManager: MacDeviceManager
         private set
     lateinit var parentalManager: ParentalPinManager
+        private set
+    lateinit var watchProgressManager: WatchProgressManager
         private set
 
     override fun onCreate() {
@@ -65,6 +68,7 @@ class GncrTvApp : Application() {
         val apiClient = XtreamApiClient(okHttpClient)
         repository = IptvRepository(database, apiClient)
         parentalManager = ParentalPinManager(this)
+        watchProgressManager = WatchProgressManager(this)
         playerManager = SharedPlayerManager(this, playerOkHttpClient).apply {
             setLowBandwidthMode(parentalManager.isLowBandwidthModeEnabled())
         }

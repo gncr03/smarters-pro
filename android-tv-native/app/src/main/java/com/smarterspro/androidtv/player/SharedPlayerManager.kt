@@ -53,6 +53,7 @@ class SharedPlayerManager(
         fun onPlayingStarted()
         fun onVideoFormatChanged(width: Int, height: Int, frameRate: Float, codecLabel: String) = Unit
         fun onLowBandwidthStepDown(message: String) = Unit
+        fun onPlaybackEnded() = Unit
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -190,6 +191,7 @@ class SharedPlayerManager(
                             handleLiveStreamRecovery("Bağlantı koptu")
                         } else {
                             callback?.onBufferingChanged(false)
+                            callback?.onPlaybackEnded()
                         }
                     }
                     Player.STATE_IDLE -> callback?.onBufferingChanged(false)
@@ -313,9 +315,15 @@ class SharedPlayerManager(
         attachedView = newView
     }
 
-    fun playStream(url: String, isLive: Boolean, forceRestart: Boolean = false) {
+    fun playStream(
+        url: String,
+        isLive: Boolean,
+        forceRestart: Boolean = false,
+        startPositionMs: Long = 0L
+    ) {
         if (url.isBlank()) return
         if (!forceRestart &&
+            startPositionMs <= 0L &&
             url == currentUrl &&
             player.playbackState != Player.STATE_IDLE &&
             player.playbackState != Player.STATE_ENDED &&
@@ -351,7 +359,7 @@ class SharedPlayerManager(
         }
 
         abortPreviousStreamSockets()
-        loadIntoReusedPlayer(effectiveUrl)
+        loadIntoReusedPlayer(effectiveUrl, if (isLive) 0L else startPositionMs.coerceAtLeast(0L))
     }
 
     fun retryCurrent() {
@@ -520,11 +528,15 @@ class SharedPlayerManager(
         playerOkHttpClient.connectionPool.evictAll()
     }
 
-    private fun loadIntoReusedPlayer(url: String) {
+    private fun loadIntoReusedPlayer(url: String, startPositionMs: Long = 0L) {
         lastLoadStartMs = SystemClock.elapsedRealtime()
         callback?.onBufferingChanged(true)
         val mediaSource = buildMediaSource(url, streamToken)
-        player.setMediaSource(mediaSource, true)
+        if (!currentIsLive && startPositionMs > 0L) {
+            player.setMediaSource(mediaSource, startPositionMs)
+        } else {
+            player.setMediaSource(mediaSource, true)
+        }
         player.prepare()
         player.playWhenReady = true
     }
