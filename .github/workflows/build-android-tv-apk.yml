@@ -58,7 +58,21 @@ jobs:
         working-directory: android-tv-native
         run: |
           set -o pipefail
-          if ! gradle assembleRelease --no-daemon --stacktrace -PAPP_VERSION_CODE="$APP_VERSION_CODE" -PAPP_VERSION_NAME="$APP_VERSION_NAME" 2>&1 | tee gradle-build.log; then
+          BUILD_OK=0
+          for attempt in 1 2 3; do
+            echo "=== Gradle assembleRelease attempt $attempt/3 ==="
+            if gradle assembleRelease --no-daemon --stacktrace -PAPP_VERSION_CODE="$APP_VERSION_CODE" -PAPP_VERSION_NAME="$APP_VERSION_NAME" 2>&1 | tee gradle-build.log; then
+              BUILD_OK=1
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eq "status code (429|502|503|504)|Connection reset|Read timed out|Could not GET" gradle-build.log; then
+              echo "Transient Maven/network error detected (attempt $attempt). Retrying in 10s..."
+              sleep 10
+            else
+              break
+            fi
+          done
+          if [ "$BUILD_OK" -ne 1 ]; then
             echo "### Gradle Build Error Summary" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             grep -E "e: |ERROR:|FAILURE:|Exception:|Missing class|Execution failed|incompatible version" gradle-build.log | tail -n 80 | tee /tmp/gradle-err.txt >> "$GITHUB_STEP_SUMMARY" || tail -n 80 gradle-build.log | tee /tmp/gradle-err.txt >> "$GITHUB_STEP_SUMMARY"
