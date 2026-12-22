@@ -64,6 +64,13 @@ class ParentalPinManager(context: Context) {
     fun getLastLiveStreamId(profileId: String): String? =
         prefs.getString("last_stream_$profileId", null)
 
+    fun isLowBandwidthModeEnabled(): Boolean =
+        prefs.getBoolean(KEY_LOW_BANDWIDTH, false)
+
+    fun setLowBandwidthModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LOW_BANDWIDTH, enabled).apply()
+    }
+
     /**
      * Prompts the user to verify the 4-digit parental PIN before accessing a locked item/category
      * or removing a lock.
@@ -284,5 +291,6 @@ class ParentalPinManager(context: Context) {
         private const val PREFS_NAME = "gncrtv_parental_prefs"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_LOW_BANDWIDTH = "low_bandwidth_mode"
     }
 }

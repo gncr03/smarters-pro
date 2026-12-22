@@ -8,10 +8,10 @@ plugins {
 
 val appVersionCode: Int = (project.findProperty("APP_VERSION_CODE") as String?)?.toIntOrNull()
     ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-    ?: 18
+    ?: 20
 val appVersionName: String = (project.findProperty("APP_VERSION_NAME") as String?)
     ?: System.getenv("APP_VERSION_NAME")
-    ?: "2.4.1"
+    ?: "2.6.0"
 
 val firebaseCfgFile = rootProject.file("../firebase-applet-config.json")
 @Suppress("UNCHECKED_CAST")
@@ -123,11 +123,13 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Media3 ExoPlayer (Hardware MediaCodec decoding + HLS + MPEG-TS + OkHttp)
+    // Media3 ExoPlayer (Hardware MediaCodec 4K/HEVC + HLS + DASH + MPEG-TS + OkHttp + FFmpeg AC3/EAC3/MP2/DTS)
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 
     // Room SQLite Cache (Categories, Channels, Movies, Series, EPG) - 2.7.1 with Kotlin 2.1.10 + KSP
     implementation("androidx.room:room-runtime:2.7.1")

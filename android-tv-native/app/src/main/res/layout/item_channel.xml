@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="52dp"
+    android:layout_height="56dp"
     android:layout_marginBottom="4dp"
     android:background="@drawable/bg_tv_focus_border"
     android:clickable="true"
@@ -50,9 +50,19 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/tv_text_muted"
+            android:textColor="@color/tv_gold_light"
             android:textSize="11sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvArchiveBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:text="⏪"
+        android:textColor="@color/tv_gold_light"
+        android:textSize="12sp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/tvLockIcon"

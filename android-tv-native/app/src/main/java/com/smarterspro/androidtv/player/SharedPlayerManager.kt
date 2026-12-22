@@ -9,30 +9,38 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
 
 /**
- * Reusable Singleton Media3 ExoPlayer engine for Android TV:
- * - Hardware MediaCodec decoding enabled (EXTENSION_RENDERER_MODE_OFF + decoder fallback)
- * - Fast IPTV Buffer: 1500ms min/playback buffer, 500ms rebuffer
- * - Single ExoPlayer instance reused across all channel zaps (<300ms switching, zero teardown)
- * - Cleanly aborts previous live HTTP sockets on every zap to prevent IPTV max_connections stalls
- * - Automatic .ts <-> .m3u8 fallback + transient backoff recovery on rapid channel zapping
+ * Reusable Singleton Media3 ExoPlayer engine tuned for Android TV Live Sports, RAW, 4K UHD, HEVC,
+ * Catch-up Timeshift, Local DVR Recordings, and Automatic Low-Bandwidth Mode:
+ * - Hardware MediaCodec decoding + asynchronous buffer queueing + FFmpeg audio fallback (AC3/EAC3/MP2/DTS).
+ * - Locked 1.0x live playback speed + disabled AudioTrackPlaybackParams (zero sports judder/titreme).
+ * - Low-Bandwidth Mode: dynamically caps adaptive bitrate/resolution/fps, prefers adaptive HLS when available,
+ *   and steps down automatically on repeated rebuffers so slow connections play without freezing.
+ * - Supports both HTTP IPTV streams and local file:// DVR recordings cleanly.
  */
 @OptIn(UnstableApi::class)
 class SharedPlayerManager(
@@ -43,12 +51,14 @@ class SharedPlayerManager(
         fun onBufferingChanged(isBuffering: Boolean)
         fun onPlaybackError(message: String)
         fun onPlayingStarted()
+        fun onVideoFormatChanged(width: Int, height: Int, frameRate: Float, codecLabel: String) = Unit
+        fun onLowBandwidthStepDown(message: String) = Unit
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingRetryRunnable: Runnable? = null
 
-    private val dataSourceFactory = OkHttpDataSource.Factory(playerOkHttpClient)
+    private val httpDataSourceFactory = OkHttpDataSource.Factory(playerOkHttpClient)
         .setUserAgent("IPTVSmartersPro/4.0 (Android TV)")
         .setDefaultRequestProperties(
             mapOf(
@@ -57,19 +67,29 @@ class SharedPlayerManager(
             )
         )
 
-    // 4K/UHD HEVC MPEG-TS support:
-    // - FLAG_ALLOW_NON_IDR_KEYFRAMES + FLAG_DETECT_ACCESS_UNITS fixes UHD H.265 streams that use CRA/BLA frames
-    // - 4MB timestamp search window handles high-bitrate (25-40 Mbps) 4K MPEG-TS broadcasts
+    // DefaultDataSource wraps OkHttp for HTTP/HTTPS AND supports local file:// DVR recordings natively
+    private val dataSourceFactory = DefaultDataSource.Factory(
+        context.applicationContext,
+        httpDataSourceFactory
+    )
+
+    // RAW / UHD / 4K HEVC & 50i/50p DVB-TS flags (omit FLAG_DETECT_ACCESS_UNITS to keep 1080i50 sports smooth)
+    private val tsPayloadFlags =
+        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+            DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
-        .setTsExtractorFlags(
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-        )
-        .setTsExtractorTimestampSearchBytes(4 * 1024 * 1024)
+        .setTsExtractorFlags(tsPayloadFlags)
+        .setTsExtractorTimestampSearchBytes(8 * 1024 * 1024)
 
-    // Disable chunkless prep so UHD HEVC / AC3 / EAC3 HLS streams inspect actual container headers cleanly
+    private val hlsExtractorFactory = DefaultHlsExtractorFactory(
+        tsPayloadFlags,
+        true
+    )
+
     private val hlsFactory = HlsMediaSource.Factory(dataSourceFactory)
+        .setExtractorFactory(hlsExtractorFactory)
         .setAllowChunklessPreparation(false)
 
     private val progressiveFactory = ProgressiveMediaSource.Factory(
@@ -79,52 +99,56 @@ class SharedPlayerManager(
 
     private val defaultFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
+    private val trackSelector: DefaultTrackSelector
     val player: ExoPlayer
 
     private var currentUrl: String = ""
     private var currentIsLive: Boolean = true
-    private var triedFallbackUrl: Boolean = false
+    private var isLowBandwidthMode: Boolean = false
+    private var lowBandwidthUltraStepDown: Boolean = false
+    private var hasPlayedSinceLoad: Boolean = false
+    private val recentRebufferTimestamps = ArrayDeque<Long>()
+
+    private val fallbackUrls = ArrayDeque<String>()
     private var transientRetryCount: Int = 0
     private var streamToken: Long = 0L
     private var lastLoadStartMs: Long = 0L
+    private var lastReportedFormatKey: String = ""
     private var attachedView: PlayerView? = null
     private var callback: Callback? = null
 
     init {
-        // Hardware MediaCodec decoding prioritized for HLS & MPEG-TS with automatic decoder fallback for 4K/HEVC 10-bit
         val renderersFactory = DefaultRenderersFactory(context.applicationContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-            .setEnableAudioTrackPlaybackParams(true)
+            .setEnableAudioTrackPlaybackParams(false)
+            .forceEnableMediaCodecAsynchronousQueueing()
+            .setAllowedVideoJoiningTimeMs(5000L)
 
-        // Exact buffer targets: 1500ms playback buffer, 500ms rebuffer for instant zapping + 30s ceiling for 4K bitrate spikes
+        // Lock live playback speed strictly to 1.0x to prevent sports micro-judder ("titreme")
+        val liveSpeedControl = DefaultLivePlaybackSpeedControl.Builder()
+            .setFallbackMinPlaybackSpeed(1.0f)
+            .setFallbackMaxPlaybackSpeed(1.0f)
+            .setMaxLiveOffsetErrorMsForUnitSpeed(60_000L)
+            .build()
+
+        // Fast zap start (1500ms) + steady 4500ms live jitter absorption + 64MB allocator headroom for 4K/RAW
+        val allocator = DefaultAllocator(true, 64 * 1024)
         val loadControl = DefaultLoadControl.Builder()
+            .setAllocator(allocator)
             .setBufferDurationsMs(
-                1500,  // minBufferMs
-                30000, // maxBufferMs
+                4500,  // minBufferMs
+                40000, // maxBufferMs
                 1500,  // bufferForPlaybackMs
-                500    // bufferForPlaybackAfterRebufferMs
+                2500   // bufferForPlaybackAfterRebufferMs
             )
+            .setTargetBufferBytes(64 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(5000, false)
             .build()
 
-        // Allow 4K UHD (3840x2160) HEVC & multi-channel audio tracks even on 1080p TVs or boxes with strict profile caps
-        val trackSelector = DefaultTrackSelector(context.applicationContext).apply {
-            setParameters(
-                buildUponParameters()
-                    .setTunnelingEnabled(false)
-                    .setForceLowestBitrate(false)
-                    .setExceedVideoConstraintsIfNecessary(true)
-                    .setExceedRendererCapabilitiesIfNecessary(true)
-                    .setExceedAudioConstraintsIfNecessary(true)
-                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
-                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
-                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                    .setMaxVideoBitrate(Int.MAX_VALUE)
-                    .build()
-            )
-        }
+        trackSelector = DefaultTrackSelector(context.applicationContext)
+        applyTrackSelectorParameters()
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -134,17 +158,27 @@ class SharedPlayerManager(
         player = ExoPlayer.Builder(context.applicationContext, renderersFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
+            .setLivePlaybackSpeedControl(liveSpeedControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
-                    Player.STATE_BUFFERING -> callback?.onBufferingChanged(true)
+                    Player.STATE_BUFFERING -> {
+                        callback?.onBufferingChanged(true)
+                        if (hasPlayedSinceLoad && isLowBandwidthMode && currentIsLive) {
+                            recordLowBandwidthRebuffer()
+                        }
+                    }
                     Player.STATE_READY -> {
+                        hasPlayedSinceLoad = true
                         transientRetryCount = 0
                         callback?.onBufferingChanged(false)
+                        notifyVideoFormatIfAvailable()
                         if (player.playWhenReady) {
                             callback?.onPlayingStarted()
                         }
@@ -152,8 +186,6 @@ class SharedPlayerManager(
                     Player.STATE_ENDED -> {
                         val activeTag = player.currentMediaItem?.localConfiguration?.tag as? Long
                         if (activeTag != null && activeTag != streamToken) return
-                        // Live IPTV streams should never end naturally — usually caused by the server
-                        // closing a 0-byte connection while still releasing the previous channel slot.
                         if (currentIsLive && currentUrl.isNotBlank()) {
                             handleLiveStreamRecovery("Bağlantı koptu")
                         } else {
@@ -164,10 +196,17 @@ class SharedPlayerManager(
                 }
             }
 
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                notifyVideoFormatIfAvailable()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                notifyVideoFormatIfAvailable()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 val activeTag = player.currentMediaItem?.localConfiguration?.tag as? Long
                 if (activeTag != null && activeTag != streamToken) return
-                // Ignore synthetic "Canceled" IO errors emitted by the old socket right as we switch channels
                 val causeMsg = error.cause?.message.orEmpty()
                 if (causeMsg.contains("Canceled", ignoreCase = true) &&
                     (SystemClock.elapsedRealtime() - lastLoadStartMs) < 300L
@@ -176,6 +215,10 @@ class SharedPlayerManager(
                 }
                 if (currentIsLive && currentUrl.isNotBlank()) {
                     handleLiveStreamRecovery(error.errorCodeName)
+                } else if (!currentIsLive && fallbackUrls.isNotEmpty()) {
+                    // Catch-up timeshift URLs can also retry .ts <-> .m3u8
+                    val alt = fallbackUrls.removeFirst()
+                    scheduleRetry(streamToken, 300L, alt)
                 } else {
                     callback?.onBufferingChanged(false)
                     callback?.onPlaybackError("Yayın oynatılamadı (${error.errorCodeName}).")
@@ -184,23 +227,92 @@ class SharedPlayerManager(
         })
     }
 
-    fun setCallback(cb: Callback?) {
-        callback = cb
-    }
+    fun isLowBandwidthEnabled(): Boolean = isLowBandwidthMode
 
     /**
-     * Switches the video surface seamlessly between preview and fullscreen WITHOUT recreating ExoPlayer.
+     * Toggles Low-Bandwidth / Data Saver mode instantaneously without recreating ExoPlayer.
+     * Drops adaptive video streams to smooth 720p/SD low-bitrate variants to eliminate buffering stalls.
      */
+    fun setLowBandwidthMode(enabled: Boolean) {
+        if (isLowBandwidthMode == enabled) return
+        isLowBandwidthMode = enabled
+        lowBandwidthUltraStepDown = false
+        recentRebufferTimestamps.clear()
+        applyTrackSelectorParameters()
+    }
+
+    private fun applyTrackSelectorParameters() {
+        val builder = trackSelector.buildUponParameters()
+            .setTunnelingEnabled(false)
+            .setExceedVideoConstraintsIfNecessary(true)
+            .setExceedRendererCapabilitiesIfNecessary(true)
+            .setExceedAudioConstraintsIfNecessary(true)
+            .setAllowVideoMixedMimeTypeAdaptiveness(true)
+            .setAllowVideoMixedDecoderSupportAdaptiveness(true)
+            .setAllowVideoNonSeamlessAdaptiveness(true)
+            .setAllowAudioMixedMimeTypeAdaptiveness(true)
+            .setAllowAudioMixedSampleRateAdaptiveness(true)
+            .setAllowAudioMixedChannelCountAdaptiveness(true)
+            .setAllowAudioMixedDecoderSupportAdaptiveness(true)
+
+        if (isLowBandwidthMode) {
+            if (lowBandwidthUltraStepDown) {
+                builder
+                    .setForceLowestBitrate(true)
+                    .setMaxVideoSize(854, 480)
+                    .setMaxVideoBitrate(950_000)
+                    .setMaxVideoFrameRate(30)
+            } else {
+                builder
+                    .setForceLowestBitrate(true)
+                    .setMaxVideoSize(1280, 720)
+                    .setMaxVideoBitrate(1_800_000)
+                    .setMaxVideoFrameRate(30)
+            }
+        } else {
+            builder
+                .setForceLowestBitrate(false)
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+                .setMaxVideoFrameRate(Int.MAX_VALUE)
+        }
+        trackSelector.setParameters(builder.build())
+    }
+
+    private fun recordLowBandwidthRebuffer() {
+        val now = SystemClock.elapsedRealtime()
+        recentRebufferTimestamps.addLast(now)
+        while (recentRebufferTimestamps.isNotEmpty() && now - recentRebufferTimestamps.first() > 25_000L) {
+            recentRebufferTimestamps.removeFirst()
+        }
+        if (recentRebufferTimestamps.size >= 2 && !lowBandwidthUltraStepDown) {
+            lowBandwidthUltraStepDown = true
+            applyTrackSelectorParameters()
+            callback?.onLowBandwidthStepDown("Düşük internet modu: Kalite otomatik düşürüldü (SD).")
+            // If currently on fixed .ts, switch to adaptive .m3u8 variant if available
+            val clean = currentUrl.substringBefore('?')
+            if (clean.endsWith(".ts", ignoreCase = true) && fallbackUrls.any { it.contains(".m3u8", true) }) {
+                val hlsUrl = fallbackUrls.first { it.contains(".m3u8", true) }
+                fallbackUrls.remove(hlsUrl)
+                scheduleRetry(streamToken, 250L, hlsUrl)
+            }
+        }
+    }
+
+    fun setCallback(cb: Callback?) {
+        callback = cb
+        if (cb != null) {
+            lastReportedFormatKey = ""
+            notifyVideoFormatIfAvailable()
+        }
+    }
+
     fun attachToView(newView: PlayerView?) {
         if (attachedView === newView) return
         PlayerView.switchTargetView(player, attachedView, newView)
         attachedView = newView
     }
 
-    /**
-     * Reuses the exact same ExoPlayer instance for <300ms channel zapping while cleanly aborting
-     * the previous live stream's HTTP socket so single-connection IPTV servers never block new channels.
-     */
     fun playStream(url: String, isLive: Boolean, forceRestart: Boolean = false) {
         if (url.isBlank()) return
         if (!forceRestart &&
@@ -210,24 +322,46 @@ class SharedPlayerManager(
             player.playerError == null
         ) {
             player.playWhenReady = true
+            lastReportedFormatKey = ""
+            notifyVideoFormatIfAvailable()
             return
         }
         cancelPendingRetry()
         streamToken++
         currentUrl = url
         currentIsLive = isLive
-        triedFallbackUrl = false
+        hasPlayedSinceLoad = false
+        lowBandwidthUltraStepDown = false
+        recentRebufferTimestamps.clear()
+        applyTrackSelectorParameters()
+        lastReportedFormatKey = ""
         transientRetryCount = 0
+
+        // When Low-Bandwidth Mode is ON and we have a live .ts URL, try adaptive .m3u8 first with .ts fallback
+        val effectiveUrl = if (isLowBandwidthMode && isLive && url.substringBefore('?').endsWith(".ts", true)) {
+            val clean = url.substringBefore('?')
+            val query = if (url.contains('?')) "?" + url.substringAfter('?') else ""
+            val hlsPreferred = clean.dropLast(3) + ".m3u8$query"
+            fallbackUrls.clear()
+            fallbackUrls.addLast(url)
+            hlsPreferred
+        } else {
+            rebuildFallbackQueue(url, isLive)
+            url
+        }
+
         abortPreviousStreamSockets()
-        loadIntoReusedPlayer(url)
+        loadIntoReusedPlayer(effectiveUrl)
     }
 
     fun retryCurrent() {
         if (currentUrl.isNotBlank()) {
             cancelPendingRetry()
             streamToken++
-            triedFallbackUrl = false
+            hasPlayedSinceLoad = false
+            lastReportedFormatKey = ""
             transientRetryCount = 0
+            rebuildFallbackQueue(currentUrl, currentIsLive)
             abortPreviousStreamSockets()
             loadIntoReusedPlayer(currentUrl)
         }
@@ -267,7 +401,9 @@ class SharedPlayerManager(
         cancelPendingRetry()
         streamToken++
         currentUrl = ""
-        triedFallbackUrl = false
+        hasPlayedSinceLoad = false
+        lastReportedFormatKey = ""
+        fallbackUrls.clear()
         transientRetryCount = 0
         abortPreviousStreamSockets()
     }
@@ -280,20 +416,75 @@ class SharedPlayerManager(
         player.release()
     }
 
+    private fun notifyVideoFormatIfAvailable() {
+        val vf = player.videoFormat ?: return
+        val w = if (vf.width > 0) vf.width else player.videoSize.width
+        val h = if (vf.height > 0) vf.height else player.videoSize.height
+        if (w <= 0 || h <= 0) return
+        val fps = vf.frameRate
+        val mime = vf.sampleMimeType.orEmpty()
+        val codecs = vf.codecs.orEmpty()
+        val codecLabel = when {
+            mime == MimeTypes.VIDEO_H265 ||
+                codecs.startsWith("hev", ignoreCase = true) ||
+                codecs.startsWith("hvc", ignoreCase = true) -> "HEVC"
+            mime == MimeTypes.VIDEO_AV1 -> "AV1"
+            mime == MimeTypes.VIDEO_VP9 -> "VP9"
+            mime == MimeTypes.VIDEO_H264 -> "H.264"
+            mime == MimeTypes.VIDEO_MPEG2 -> "MPEG2"
+            else -> ""
+        }
+        val key = "${w}x${h}@${fps}_$codecLabel"
+        if (key == lastReportedFormatKey) return
+        lastReportedFormatKey = key
+        callback?.onVideoFormatChanged(w, h, fps, codecLabel)
+    }
+
+    private fun rebuildFallbackQueue(url: String, isLive: Boolean) {
+        fallbackUrls.clear()
+        val clean = url.substringBefore('?')
+        if (clean.startsWith("file://", ignoreCase = true)) return
+        val query = if (url.contains('?')) "?" + url.substringAfter('?') else ""
+
+        // Support catch-up timeshift .ts <-> .m3u8 fallback too
+        if (!isLive && clean.contains("/timeshift/", ignoreCase = true)) {
+            if (clean.endsWith(".ts", ignoreCase = true)) {
+                fallbackUrls.addLast(clean.dropLast(3) + ".m3u8$query")
+            } else if (clean.endsWith(".m3u8", ignoreCase = true)) {
+                fallbackUrls.addLast(clean.dropLast(5) + ".ts$query")
+            }
+            return
+        }
+
+        if (!isLive) return
+        when {
+            clean.endsWith(".ts", ignoreCase = true) -> {
+                val base = clean.dropLast(3)
+                fallbackUrls.addLast("$base.m3u8$query")
+                if (clean.contains("/live/", ignoreCase = true)) {
+                    fallbackUrls.addLast("$base$query")
+                }
+            }
+            clean.endsWith(".m3u8", ignoreCase = true) -> {
+                val base = clean.dropLast(5)
+                fallbackUrls.addLast("$base.ts$query")
+            }
+            clean.contains("/live/", ignoreCase = true) -> {
+                fallbackUrls.addLast("$clean.ts$query")
+                fallbackUrls.addLast("$clean.m3u8$query")
+            }
+        }
+    }
+
     private fun handleLiveStreamRecovery(reason: String) {
         val tokenAtFailure = streamToken
 
-        // Step 1: Try alternate .ts <-> .m3u8 URL after brief delay so IPTV server releases prior slot
-        if (!triedFallbackUrl) {
-            val alt = buildAlternateLiveUrl(currentUrl)
-            if (alt != null) {
-                triedFallbackUrl = true
-                scheduleRetry(tokenAtFailure, 350L, alt)
-                return
-            }
+        if (fallbackUrls.isNotEmpty()) {
+            val alt = fallbackUrls.removeFirst()
+            scheduleRetry(tokenAtFailure, 350L, alt)
+            return
         }
 
-        // Step 2: Retry primary URL up to 2 times with short backoff for 1-connection IPTV panels
         if (transientRetryCount < MAX_TRANSIENT_RETRIES) {
             transientRetryCount++
             val delayMs = 450L * transientRetryCount
@@ -340,28 +531,34 @@ class SharedPlayerManager(
 
     private fun buildMediaSource(url: String, token: Long): MediaSource {
         val clean = url.substringBefore('?').lowercase()
-        val mediaItem = MediaItem.Builder()
+        val itemBuilder = MediaItem.Builder()
             .setUri(Uri.parse(url))
             .setTag(token)
-            .build()
+
+        if (currentIsLive) {
+            itemBuilder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setMinPlaybackSpeed(1.0f)
+                    .setMaxPlaybackSpeed(1.0f)
+                    .build()
+            )
+        }
+
+        val mediaItem = itemBuilder.build()
         return when {
+            clean.startsWith("file://") ->
+                progressiveFactory.createMediaSource(mediaItem)
             clean.endsWith(".m3u8") || clean.contains(".m3u8") ->
                 hlsFactory.createMediaSource(mediaItem)
+            clean.endsWith(".mpd") || clean.contains(".mpd") ->
+                defaultFactory.createMediaSource(mediaItem)
             clean.endsWith(".ts") || clean.endsWith(".m2ts") ||
                 clean.endsWith(".mp4") || clean.endsWith(".mkv") ||
                 clean.endsWith(".mp3") || clean.endsWith(".aac") ->
                 progressiveFactory.createMediaSource(mediaItem)
+            currentIsLive && clean.contains("/live/") ->
+                progressiveFactory.createMediaSource(mediaItem)
             else -> defaultFactory.createMediaSource(mediaItem)
-        }
-    }
-
-    private fun buildAlternateLiveUrl(url: String): String? {
-        return when {
-            url.endsWith(".ts", ignoreCase = true) ->
-                url.dropLast(3) + ".m3u8"
-            url.endsWith(".m3u8", ignoreCase = true) ->
-                url.dropLast(5) + ".ts"
-            else -> null
         }
     }
 

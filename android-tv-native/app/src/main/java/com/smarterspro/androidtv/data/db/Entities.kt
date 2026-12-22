@@ -35,7 +35,8 @@ data class CategoryEntity(
     primaryKeys = ["profileId", "mediaType", "streamId"],
     indices = [
         Index(value = ["profileId", "mediaType", "categoryId", "sortOrder"]),
-        Index(value = ["profileId", "mediaType", "sortOrder"])
+        Index(value = ["profileId", "mediaType", "sortOrder"]),
+        Index(value = ["profileId", "mediaType", "normalizedName"])
     ]
 )
 data class MediaItemEntity(
@@ -52,7 +53,10 @@ data class MediaItemEntity(
     val epgChannelId: String,
     val plot: String,
     val releaseYear: String,
-    val sortOrder: Int
+    val sortOrder: Int,
+    val normalizedName: String = "",
+    val tvArchive: Int = 0,
+    val tvArchiveDuration: Int = 0
 )
 
 @Entity(
@@ -93,6 +97,38 @@ data class LockedItemEntity(
     val mediaType: String,  // "live" | "vod" | "series"
     val targetId: String,
     val lockedAt: Long
+)
+
+@Entity(
+    tableName = "reminders",
+    indices = [Index(value = ["profileId", "triggered", "startMs"])]
+)
+data class ReminderEntity(
+    @PrimaryKey val id: String,
+    val profileId: String,
+    val streamId: String,
+    val channelName: String,
+    val streamUrl: String,
+    val programTitle: String,
+    val startMs: Long,
+    val endMs: Long,
+    val triggered: Boolean = false
+)
+
+@Entity(
+    tableName = "recordings",
+    indices = [Index(value = ["profileId", "startedAt"])]
+)
+data class RecordingEntity(
+    @PrimaryKey val id: String,
+    val profileId: String,
+    val streamId: String,
+    val channelName: String,
+    val title: String,
+    val filePath: String,
+    val startedAt: Long,
+    val durationMs: Long,
+    val fileSizeBytes: Long
 )
 
 data class SeriesEpisodeModel(

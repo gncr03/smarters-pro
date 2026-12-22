@@ -8,6 +8,7 @@ import com.smarterspro.androidtv.data.network.XtreamApiClient
 import com.smarterspro.androidtv.data.repository.IptvRepository
 import com.smarterspro.androidtv.data.security.ParentalPinManager
 import com.smarterspro.androidtv.player.SharedPlayerManager
+import com.smarterspro.androidtv.player.StreamRecorderManager
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -23,6 +24,8 @@ class GncrTvApp : Application() {
     lateinit var repository: IptvRepository
         private set
     lateinit var playerManager: SharedPlayerManager
+        private set
+    lateinit var streamRecorder: StreamRecorderManager
         private set
     lateinit var otaManager: OtaUpdateManager
         private set
@@ -42,10 +45,7 @@ class GncrTvApp : Application() {
             .retryOnConnectionFailure(true)
             .build()
 
-        // Dedicated IPTV streaming OkHttpClient:
-        // - Completely isolated from API/EPG/MAC calls so EPG never starves video streams.
-        // - Zero idle connection pooling so switching channels immediately sends TCP FIN to the
-        //   IPTV server and frees single-connection slots instead of hitting max_connections limits.
+        // Dedicated IPTV streaming OkHttpClient (isolated from API/EPG/MAC + zero idle pooling)
         val playerDispatcher = Dispatcher().apply {
             maxRequests = 32
             maxRequestsPerHost = 16
@@ -53,9 +53,9 @@ class GncrTvApp : Application() {
         playerOkHttpClient = OkHttpClient.Builder()
             .dispatcher(playerDispatcher)
             .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -64,13 +64,17 @@ class GncrTvApp : Application() {
         database = AppDatabase.getInstance(this)
         val apiClient = XtreamApiClient(okHttpClient)
         repository = IptvRepository(database, apiClient)
-        playerManager = SharedPlayerManager(this, playerOkHttpClient)
+        parentalManager = ParentalPinManager(this)
+        playerManager = SharedPlayerManager(this, playerOkHttpClient).apply {
+            setLowBandwidthMode(parentalManager.isLowBandwidthModeEnabled())
+        }
+        streamRecorder = StreamRecorderManager(this, okHttpClient, repository)
         otaManager = OtaUpdateManager(this, okHttpClient)
         macManager = MacDeviceManager(this, okHttpClient)
-        parentalManager = ParentalPinManager(this)
     }
 
     override fun onTerminate() {
+        streamRecorder.stopRecording()
         playerManager.release()
         super.onTerminate()
     }

@@ -7,13 +7,16 @@ import com.smarterspro.androidtv.data.db.FavoriteEntity
 import com.smarterspro.androidtv.data.db.LockedItemEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
+import com.smarterspro.androidtv.data.db.RecordingEntity
+import com.smarterspro.androidtv.data.db.ReminderEntity
 import com.smarterspro.androidtv.data.db.SeriesDetailModel
 import com.smarterspro.androidtv.data.db.VodDetailModel
 import com.smarterspro.androidtv.data.network.MacActivePlaylist
 import com.smarterspro.androidtv.data.network.XtreamApiClient
+import com.smarterspro.androidtv.data.search.TurkishSearchNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.Locale
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,13 +24,12 @@ class IptvRepository(
     private val db: AppDatabase,
     private val api: XtreamApiClient
 ) {
-    private val trLocale = Locale("tr", "TR")
     private val indexedSearchKeys = ConcurrentHashMap.newKeySet<String>()
 
     companion object {
         const val PAGE_SIZE = 50
         const val FAVORITES_CATEGORY_ID = "__FAVORITES__"
-        private const val EPG_CACHE_TTL_MS = 6 * 60 * 60 * 1000L // 6 hours SQLite EPG cache
+        private const val EPG_CACHE_TTL_MS = 20 * 60 * 1000L // 20 min SQLite EPG cache for fresh now-playing
     }
 
     suspend fun getAllProfiles(): List<ProfileEntity> = withContext(Dispatchers.IO) {
@@ -101,10 +103,6 @@ class IptvRepository(
             profile
         }
 
-    /**
-     * Syncs a playlist assigned to this device's MAC address from the Web MAC Panel.
-     * Uses lazy categories-first loading for Xtream so playback & startup stay instant.
-     */
     suspend fun syncMacPlaylist(
         macId: String,
         playlist: MacActivePlaylist
@@ -125,7 +123,6 @@ class IptvRepository(
             updatedAt = now
         )
 
-        // Remove stale MAC profiles for this MAC so only the current panel playlist remains
         val existingProfiles = db.profileDao().getAll()
         for (old in existingProfiles) {
             if (old.id.startsWith("mac_")) {
@@ -211,7 +208,7 @@ class IptvRepository(
     /**
      * Loads a single page (50 items) from Room SQLite. If the selected category hasn't been
      * downloaded yet (or forceRefresh is true), fetches ONLY that category lazily in background IO coroutine.
-     * Supports instant paginated search within the selected category (including Favorites).
+     * Supports Turkish diacritic-insensitive search (c/ç, s/ş, g/ğ, i/ı/İ, o/ö, u/ü) inside any category.
      */
     suspend fun loadCategoryPage(
         profile: ProfileEntity,
@@ -223,12 +220,13 @@ class IptvRepository(
     ): Pair<List<MediaItemEntity>, Int> = withContext(Dispatchers.IO) {
         val offset = pageIndex * PAGE_SIZE
         val cleanQuery = searchQuery.trim()
+        val normPattern = TurkishSearchNormalizer.toLikePattern(cleanQuery)
+        val rawPattern = "%$cleanQuery%"
 
         if (categoryId == FAVORITES_CATEGORY_ID) {
             if (cleanQuery.isNotEmpty()) {
-                val (qRaw, qLower, qUpper, qTitle) = buildTurkishLikePatterns(cleanQuery)
-                val totalFavs = db.favoriteDao().countSearchFavoriteItems(profile.id, mediaType, qRaw, qLower, qUpper, qTitle)
-                val favItems = db.favoriteDao().searchFavoriteItemsPage(profile.id, mediaType, qRaw, qLower, qUpper, qTitle, PAGE_SIZE, offset)
+                val totalFavs = db.favoriteDao().countSearchFavoriteItems(profile.id, mediaType, normPattern, rawPattern)
+                val favItems = db.favoriteDao().searchFavoriteItemsPage(profile.id, mediaType, normPattern, rawPattern, PAGE_SIZE, offset)
                 return@withContext Pair(favItems, totalFavs)
             }
             val totalFavs = db.favoriteDao().countFavoriteItems(profile.id, mediaType)
@@ -265,14 +263,13 @@ class IptvRepository(
         }
 
         if (cleanQuery.isNotEmpty()) {
-            val (qRaw, qLower, qUpper, qTitle) = buildTurkishLikePatterns(cleanQuery)
             return@withContext if (isAll) {
-                val matchedTotal = db.mediaItemDao().countSearchByType(profile.id, mediaType, qRaw, qLower, qUpper, qTitle)
-                val matchedItems = db.mediaItemDao().searchByType(profile.id, mediaType, qRaw, qLower, qUpper, qTitle, PAGE_SIZE, offset)
+                val matchedTotal = db.mediaItemDao().countSearchByType(profile.id, mediaType, normPattern, rawPattern)
+                val matchedItems = db.mediaItemDao().searchByType(profile.id, mediaType, normPattern, rawPattern, PAGE_SIZE, offset)
                 Pair(matchedItems, matchedTotal)
             } else {
-                val matchedTotal = db.mediaItemDao().countSearchInCategory(profile.id, mediaType, categoryId, qRaw, qLower, qUpper, qTitle)
-                val matchedItems = db.mediaItemDao().searchInCategory(profile.id, mediaType, categoryId, qRaw, qLower, qUpper, qTitle, PAGE_SIZE, offset)
+                val matchedTotal = db.mediaItemDao().countSearchInCategory(profile.id, mediaType, categoryId, normPattern, rawPattern)
+                val matchedItems = db.mediaItemDao().searchInCategory(profile.id, mediaType, categoryId, normPattern, rawPattern, PAGE_SIZE, offset)
                 Pair(matchedItems, matchedTotal)
             }
         }
@@ -344,17 +341,11 @@ class IptvRepository(
         }
     }
 
-    /**
-     * Full profile refresh triggered by top bar "↻ Yenile":
-     * Updates ALL Live TV, Movies, and Series categories and clears stale media cache
-     * while preserving all user Favorites & Locks.
-     */
     suspend fun refreshAllProfileContent(profile: ProfileEntity): Unit = withContext(Dispatchers.IO) {
         if (profile.type == "m3u") {
             refreshM3uProfile(profile)
             return@withContext
         }
-        // Clear stale items & search index so every Live/Movie/Series category pulls fresh server data
         for (type in listOf("live", "vod", "series")) {
             indexedSearchKeys.remove("${profile.id}_$type")
             db.mediaItemDao().deleteAllForType(profile.id, type)
@@ -376,20 +367,8 @@ class IptvRepository(
         }
     }
 
-    private data class LikePatterns(val raw: String, val lower: String, val upper: String, val title: String)
-
-    private fun buildTurkishLikePatterns(clean: String): LikePatterns {
-        val raw = "%$clean%"
-        val lower = "%${clean.lowercase(trLocale)}%"
-        val upper = "%${clean.uppercase(trLocale)}%"
-        val title = "%" + clean.lowercase(trLocale).replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(trLocale) else it.toString()
-        } + "%"
-        return LikePatterns(raw, lower, upper, title)
-    }
-
     /**
-     * Reads EPG from Room SQLite cache first; refreshes asynchronously only when missing or older than 6h.
+     * Reads EPG from Room SQLite cache first; refreshes asynchronously when missing or stale.
      */
     suspend fun getCachedEpg(profile: ProfileEntity, streamId: String): List<EpgEntity> =
         withContext(Dispatchers.IO) {
@@ -410,13 +389,87 @@ class IptvRepository(
                 val remote = api.fetchShortEpg(profile, streamId)
                 if (remote.isNotEmpty()) {
                     db.epgDao().insertAll(remote)
-                    db.epgDao().pruneExpired(now - 24 * 60 * 60 * 1000L)
+                    db.epgDao().pruneExpired(now - 7 * 24 * 60 * 60 * 1000L)
                 }
                 db.epgDao().getUpcomingForChannel(profile.id, streamId, now)
             } catch (_: Exception) {
                 cached
             }
         }
+
+    /**
+     * Fetches full EPG schedule (past catch-up + current + upcoming) for the Program Guide overlay.
+     */
+    suspend fun getFullChannelEpg(profile: ProfileEntity, streamId: String): List<EpgEntity> =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val pastCutoff = now - 3 * 24 * 60 * 60 * 1000L
+            if (profile.type == "xtream") {
+                try {
+                    val remote = api.fetchFullEpg(profile, streamId)
+                    if (remote.isNotEmpty()) {
+                        db.epgDao().insertAll(remote)
+                        db.epgDao().pruneExpired(now - 7 * 24 * 60 * 60 * 1000L)
+                    }
+                } catch (_: Exception) {
+                    // Fallback to cached Room rows below
+                }
+            }
+            db.epgDao().getFullScheduleForChannel(profile.id, streamId, pastCutoff)
+        }
+
+    fun buildCatchupUrl(
+        profile: ProfileEntity,
+        streamId: String,
+        startMs: Long,
+        endMs: Long
+    ): String = api.buildCatchupUrl(profile, streamId, startMs, endMs)
+
+    // --- Reminders ---
+
+    suspend fun getReminders(profileId: String): List<ReminderEntity> = withContext(Dispatchers.IO) {
+        db.reminderDao().getAllForProfile(profileId)
+    }
+
+    suspend fun getDueReminders(nowMs: Long): List<ReminderEntity> = withContext(Dispatchers.IO) {
+        db.reminderDao().getDueReminders(nowMs)
+    }
+
+    suspend fun saveReminder(reminder: ReminderEntity) = withContext(Dispatchers.IO) {
+        db.reminderDao().upsert(reminder)
+    }
+
+    suspend fun markReminderTriggered(id: String) = withContext(Dispatchers.IO) {
+        db.reminderDao().markTriggered(id)
+        db.reminderDao().pruneOldTriggered(System.currentTimeMillis() - 24 * 60 * 60 * 1000L)
+    }
+
+    suspend fun deleteReminder(id: String) = withContext(Dispatchers.IO) {
+        db.reminderDao().deleteById(id)
+    }
+
+    suspend fun hasReminder(id: String): Boolean = withContext(Dispatchers.IO) {
+        db.reminderDao().exists(id)
+    }
+
+    // --- Recordings (DVR) ---
+
+    suspend fun getRecordings(profileId: String): List<RecordingEntity> = withContext(Dispatchers.IO) {
+        db.recordingDao().getAllForProfile(profileId).filter { File(it.filePath).exists() }
+    }
+
+    suspend fun saveRecording(recording: RecordingEntity) = withContext(Dispatchers.IO) {
+        db.recordingDao().upsert(recording)
+    }
+
+    suspend fun deleteRecording(recording: RecordingEntity) = withContext(Dispatchers.IO) {
+        try {
+            File(recording.filePath).delete()
+        } catch (_: Exception) {
+            // Ignore
+        }
+        db.recordingDao().deleteById(recording.id)
+    }
 
     suspend fun getVodDetail(profile: ProfileEntity, vodId: String): VodDetailModel? =
         api.fetchVodDetail(profile, vodId)
@@ -425,8 +478,8 @@ class IptvRepository(
         api.fetchSeriesDetail(profile, seriesId)
 
     /**
-     * Paginated SQLite search (50 items/page) across Live TV, Movies, and Series.
-     * Supports Turkish casing variants without loading the full table into memory.
+     * Paginated Turkish-normalized SQLite search (50 items/page) across Live TV, Movies, and Series.
+     * Matches seamlessly whether user types c or ç, s or ş, g or ğ, i or ı/İ, o or ö, u or ü.
      */
     suspend fun searchMediaPage(
         profileId: String,
@@ -437,30 +490,21 @@ class IptvRepository(
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext Pair(emptyList(), 0)
 
-        val raw = "%$clean%"
-        val lower = "%${clean.lowercase(trLocale)}%"
-        val upper = "%${clean.uppercase(trLocale)}%"
-        val title = "%" + clean.lowercase(trLocale).replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(trLocale) else it.toString()
-        } + "%"
+        val normPattern = TurkishSearchNormalizer.toLikePattern(clean)
+        val rawPattern = "%$clean%"
         val offset = pageIndex * PAGE_SIZE
 
         if (mediaTypeFilter.isNullOrBlank()) {
-            val total = db.mediaItemDao().countSearchAll(profileId, raw, lower, upper, title)
-            val items = db.mediaItemDao().searchAll(profileId, raw, lower, upper, title, PAGE_SIZE, offset)
+            val total = db.mediaItemDao().countSearchAll(profileId, normPattern, rawPattern)
+            val items = db.mediaItemDao().searchAll(profileId, normPattern, rawPattern, PAGE_SIZE, offset)
             Pair(items, total)
         } else {
-            val total = db.mediaItemDao().countSearchByType(profileId, mediaTypeFilter, raw, lower, upper, title)
-            val items = db.mediaItemDao().searchByType(profileId, mediaTypeFilter, raw, lower, upper, title, PAGE_SIZE, offset)
+            val total = db.mediaItemDao().countSearchByType(profileId, mediaTypeFilter, normPattern, rawPattern)
+            val items = db.mediaItemDao().searchByType(profileId, mediaTypeFilter, normPattern, rawPattern, PAGE_SIZE, offset)
             Pair(items, total)
         }
     }
 
-    /**
-     * On-demand background indexing for Xtream Search ONLY (never triggered at app startup).
-     * Downloads the requested mediaType catalog into Room SQLite once per session if needed
-     * so Search finds channels, movies, and series even in categories not yet opened.
-     */
     suspend fun ensureSearchIndexForType(
         profile: ProfileEntity,
         mediaType: String,

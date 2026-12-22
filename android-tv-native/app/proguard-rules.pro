@@ -6,9 +6,11 @@
 -keep @androidx.room.Dao interface *
 -dontwarn androidx.room.paging.**
 
-# Keep Media3 ExoPlayer reflection classes
+# Keep Media3 ExoPlayer & FFmpeg decoder JNI/reflection classes
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
+-keep class org.jellyfin.media3.** { *; }
+-dontwarn org.jellyfin.media3.**
 
 # Keep Glide internals
 -keep public class * implements com.bumptech.glide.module.GlideModule

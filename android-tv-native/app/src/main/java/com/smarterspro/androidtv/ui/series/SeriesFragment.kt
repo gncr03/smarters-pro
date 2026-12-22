@@ -16,6 +16,7 @@ import com.smarterspro.androidtv.data.db.CategoryEntity
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.network.XtreamApiClient
 import com.smarterspro.androidtv.data.repository.IptvRepository
+import com.smarterspro.androidtv.data.search.TurkishSearchNormalizer
 import com.smarterspro.androidtv.databinding.FragmentSeriesBinding
 import com.smarterspro.androidtv.ui.MainActivity
 import com.smarterspro.androidtv.ui.adapters.CategoryAdapter
@@ -257,8 +258,7 @@ class SeriesFragment : Fragment(), MainActivity.BackPressHandler, MainActivity.R
 
     private fun filterCategories(query: String): List<CategoryEntity> {
         if (query.isBlank()) return ArrayList(allDisplayCategories)
-        val q = query.lowercase(trLocale)
-        return allDisplayCategories.filter { it.categoryName.lowercase(trLocale).contains(q) }
+        return allDisplayCategories.filter { TurkishSearchNormalizer.matches(it.categoryName, query) }
     }
 
     private fun applyCategoryFilter() {

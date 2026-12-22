@@ -1,5 +1,6 @@
 package com.smarterspro.androidtv.ui
 
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +9,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.SeekBar
 import android.widget.Toast
+import kotlin.math.abs
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -15,6 +18,7 @@ import com.smarterspro.androidtv.GncrTvApp
 import com.smarterspro.androidtv.R
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
+import com.smarterspro.androidtv.data.db.ReminderEntity
 import com.smarterspro.androidtv.data.network.MacFetchResult
 import com.smarterspro.androidtv.databinding.ActivityMainBinding
 import com.smarterspro.androidtv.player.SharedPlayerManager
@@ -69,6 +73,7 @@ class MainActivity : AppCompatActivity() {
 
     private var fullscreenEpgJob: Job? = null
     private var macSyncLoopJob: Job? = null
+    private var reminderLoopJob: Job? = null
     private var isMacSyncing: Boolean = false
     var lastMacStatusMessage: String =
         "Web MAC Panelinden bu adrese liste eklediğinizde otomatik yüklenir."
@@ -90,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         startMacSyncLoop()
+        startReminderMonitorLoop()
     }
 
     private fun setupTopNav() {
@@ -97,12 +103,75 @@ class MainActivity : AppCompatActivity() {
         binding.tabMovies.setOnClickListener { switchTab(TAB_MOVIES) }
         binding.tabSeries.setOnClickListener { switchTab(TAB_SERIES) }
         binding.tabSearch.setOnClickListener { switchTab(TAB_SEARCH) }
+        binding.tabLowBandwidth.setOnClickListener { toggleLowBandwidthMode() }
         binding.tabRefresh.setOnClickListener { handleTopRefresh() }
         binding.tabAccounts.setOnClickListener { switchTab(TAB_LOGIN) }
         binding.tabUpdate.setOnClickListener {
             OtaUpdateDialogFragment.newInstance(autoTriggered = false)
                 .show(supportFragmentManager, "ota_dialog")
         }
+        updateLowBandwidthTabUi()
+    }
+
+    private fun toggleLowBandwidthMode() {
+        val next = !app.playerManager.isLowBandwidthEnabled()
+        app.playerManager.setLowBandwidthMode(next)
+        app.parentalManager.setLowBandwidthModeEnabled(next)
+        updateLowBandwidthTabUi()
+        Toast.makeText(
+            this,
+            if (next) {
+                "Düşük İnternet Modu AÇIK: Kalite otomatik düşürülüp takılma azaltılır."
+            } else {
+                "Düşük İnternet Modu KAPALI: Tam UHD/4K kalite aktif."
+            },
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateLowBandwidthTabUi() {
+        val enabled = app.playerManager.isLowBandwidthEnabled()
+        binding.tabLowBandwidth.isSelected = enabled
+        binding.tabLowBandwidth.text = if (enabled) "📶 Düşük: AÇIK" else "📶 Düşük İnt."
+    }
+
+    private fun startReminderMonitorLoop() {
+        reminderLoopJob?.cancel()
+        reminderLoopJob = lifecycleScope.launch {
+            while (isActive) {
+                try {
+                    val dueList = app.repository.getDueReminders(System.currentTimeMillis())
+                    for (reminder in dueList) {
+                        app.repository.markReminderTriggered(reminder.id)
+                        if (!isFinishing) {
+                            showDueReminderPopup(reminder)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Ignore transient DB errors
+                }
+                delay(10_000L)
+            }
+        }
+    }
+
+    private fun showDueReminderPopup(reminder: ReminderEntity) {
+        AlertDialog.Builder(this, R.style.Theme_GncrTv_Dialog)
+            .setTitle("🔔 Hatırlatma Zamanı!")
+            .setMessage("${reminder.programTitle}\nKanal: ${reminder.channelName}\nYayın başlamak üzere!")
+            .setPositiveButton("▶ Şimdi İzle") { _, _ ->
+                if (isFullscreenOpen) {
+                    closeFullscreenPlayer()
+                }
+                openFullscreenPlayer(
+                    title = reminder.channelName,
+                    subtitle = "🔔 ${reminder.programTitle}",
+                    streamUrl = reminder.streamUrl,
+                    isLive = true
+                )
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
     }
 
     /**
@@ -491,6 +560,8 @@ class MainActivity : AppCompatActivity() {
         binding.fullscreenPlayerContainer.visibility = View.VISIBLE
         binding.osdTitle.text = title
         binding.osdSubtitle.text = subtitle
+        binding.osdQualityBadge.text = ""
+        binding.osdQualityBadge.visibility = View.GONE
         binding.osdBadge.visibility = if (isLive) View.VISIBLE else View.GONE
         binding.osdVodControls.visibility = if (isLive) View.GONE else View.VISIBLE
         binding.osdControlsHint.text = if (isLive) {
@@ -516,6 +587,23 @@ class MainActivity : AppCompatActivity() {
                 binding.fullscreenSpinner.visibility = View.GONE
                 updateVodProgressUi()
             }
+
+            override fun onVideoFormatChanged(
+                width: Int,
+                height: Int,
+                frameRate: Float,
+                codecLabel: String
+            ) {
+                if (!isFullscreenOpen) return
+                updateFullscreenQualityBadge(width, height, frameRate, codecLabel)
+                applyDisplayRefreshRateForFps(frameRate)
+            }
+
+            override fun onLowBandwidthStepDown(message: String) {
+                if (isFullscreenOpen) {
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+                }
+            }
         })
 
         app.playerManager.attachToView(binding.fullscreenPlayerView)
@@ -527,18 +615,106 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateFullscreenQualityBadge(
+        width: Int,
+        height: Int,
+        frameRate: Float,
+        codecLabel: String
+    ) {
+        val resLabel = when {
+            width >= 3800 || height >= 2100 -> "4K UHD"
+            width >= 2500 || height >= 1400 -> "QHD"
+            width >= 1900 || height >= 1060 -> "FHD"
+            width >= 1260 || height >= 700 -> "HD"
+            else -> "${height}p"
+        }
+        val parts = ArrayList<String>(3)
+        parts.add(resLabel)
+        if (codecLabel.isNotBlank()) parts.add(codecLabel)
+        if (frameRate >= 20f && frameRate <= 125f) {
+            parts.add("${Math.round(frameRate)}fps")
+        }
+        binding.osdQualityBadge.text = parts.joinToString(" • ")
+        binding.osdQualityBadge.visibility = View.VISIBLE
+    }
+
+    /**
+     * Matches Android TV HDMI refresh rate (e.g. 50Hz for 25fps/50fps Turkish & European football matches)
+     * while strictly preserving the current physical display resolution to eliminate 50fps-on-60Hz judder.
+     */
+    private fun applyDisplayRefreshRateForFps(frameRate: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (frameRate < 20f || frameRate > 125f) return
+        try {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+
+            val currentMode = activeDisplay.mode
+            val sameResModes = activeDisplay.supportedModes.filter { mode ->
+                mode.physicalWidth == currentMode.physicalWidth &&
+                    mode.physicalHeight == currentMode.physicalHeight
+            }
+            if (sameResModes.isEmpty()) return
+
+            val targetRates = listOf(frameRate, frameRate * 2f, frameRate * 4f, frameRate * 5f)
+            var matchedMode = sameResModes.firstOrNull { mode ->
+                abs(mode.refreshRate - frameRate) <= 0.35f
+            }
+            if (matchedMode == null) {
+                for (rate in targetRates.drop(1)) {
+                    val candidate = sameResModes.firstOrNull { mode ->
+                        abs(mode.refreshRate - rate) <= 0.35f
+                    }
+                    if (candidate != null) {
+                        matchedMode = candidate
+                        break
+                    }
+                }
+            }
+            val chosen = matchedMode ?: return
+            if (abs(currentMode.refreshRate - chosen.refreshRate) <= 0.35f) return
+
+            val params = window.attributes
+            if (params.preferredDisplayModeId != chosen.modeId) {
+                params.preferredDisplayModeId = chosen.modeId
+                window.attributes = params
+            }
+        } catch (_: Throwable) {
+            // Safely ignore on TV devices with restricted display mode APIs
+        }
+    }
+
+    private fun resetDisplayRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            val params = window.attributes
+            if (params.preferredDisplayModeId != 0) {
+                params.preferredDisplayModeId = 0
+                window.attributes = params
+            }
+        } catch (_: Throwable) {
+            // Ignore
+        }
+    }
+
     private fun closeFullscreenPlayer() {
         if (!isFullscreenOpen) return
         isFullscreenOpen = false
         fullscreenEpgJob?.cancel()
         osdHandler.removeCallbacks(hideOsdRunnable)
         stopVodProgressTicker()
+        resetDisplayRefreshRate()
 
         app.playerManager.attachToView(null)
         binding.fullscreenPlayerView.visibility = View.GONE
         binding.fullscreenPlayerContainer.visibility = View.GONE
         binding.fullscreenErrorBox.visibility = View.GONE
         binding.fullscreenSpinner.visibility = View.GONE
+        binding.osdQualityBadge.visibility = View.GONE
         binding.mainShell.visibility = View.VISIBLE
 
         val reattach = fullscreenOnExitReattach
@@ -561,6 +737,7 @@ class MainActivity : AppCompatActivity() {
         val next = fullscreenChannelList[fullscreenChannelIndex]
 
         binding.fullscreenErrorBox.visibility = View.GONE
+        binding.osdQualityBadge.visibility = View.GONE
         binding.osdTitle.text = "${next.num}. ${next.name}"
         binding.osdSubtitle.text = "Yayın açılıyor..."
         showOsdBriefly()
@@ -688,7 +865,9 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         macSyncLoopJob?.cancel()
+        reminderLoopJob?.cancel()
         stopVodProgressTicker()
+        resetDisplayRefreshRate()
         app.playerManager.player.pause()
     }
 

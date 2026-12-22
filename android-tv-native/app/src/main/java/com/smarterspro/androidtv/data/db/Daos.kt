@@ -86,17 +86,15 @@ interface MediaItemDao {
         """
         SELECT * FROM media_items
         WHERE profileId = :profileId
-          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+          AND (normalizedName LIKE :normPattern OR name LIKE :rawPattern)
         ORDER BY CASE mediaType WHEN 'live' THEN 0 WHEN 'vod' THEN 1 ELSE 2 END, sortOrder ASC
         LIMIT :limit OFFSET :offset
         """
     )
     suspend fun searchAll(
         profileId: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String,
+        normPattern: String,
+        rawPattern: String,
         limit: Int,
         offset: Int
     ): List<MediaItemEntity>
@@ -105,15 +103,13 @@ interface MediaItemDao {
         """
         SELECT COUNT(*) FROM media_items
         WHERE profileId = :profileId
-          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+          AND (normalizedName LIKE :normPattern OR name LIKE :rawPattern)
         """
     )
     suspend fun countSearchAll(
         profileId: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String
+        normPattern: String,
+        rawPattern: String
     ): Int
 
     @Query(
@@ -121,7 +117,7 @@ interface MediaItemDao {
         SELECT * FROM media_items
         WHERE profileId = :profileId
           AND mediaType = :mediaType
-          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+          AND (normalizedName LIKE :normPattern OR name LIKE :rawPattern)
         ORDER BY sortOrder ASC
         LIMIT :limit OFFSET :offset
         """
@@ -129,10 +125,8 @@ interface MediaItemDao {
     suspend fun searchByType(
         profileId: String,
         mediaType: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String,
+        normPattern: String,
+        rawPattern: String,
         limit: Int,
         offset: Int
     ): List<MediaItemEntity>
@@ -142,16 +136,14 @@ interface MediaItemDao {
         SELECT COUNT(*) FROM media_items
         WHERE profileId = :profileId
           AND mediaType = :mediaType
-          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+          AND (normalizedName LIKE :normPattern OR name LIKE :rawPattern)
         """
     )
     suspend fun countSearchByType(
         profileId: String,
         mediaType: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String
+        normPattern: String,
+        rawPattern: String
     ): Int
 
     @Query(
@@ -160,7 +152,7 @@ interface MediaItemDao {
         WHERE profileId = :profileId
           AND mediaType = :mediaType
           AND categoryId = :categoryId
-          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+          AND (normalizedName LIKE :normPattern OR name LIKE :rawPattern)
         ORDER BY sortOrder ASC
         LIMIT :limit OFFSET :offset
         """
@@ -169,10 +161,8 @@ interface MediaItemDao {
         profileId: String,
         mediaType: String,
         categoryId: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String,
+        normPattern: String,
+        rawPattern: String,
         limit: Int,
         offset: Int
     ): List<MediaItemEntity>
@@ -183,17 +173,15 @@ interface MediaItemDao {
         WHERE profileId = :profileId
           AND mediaType = :mediaType
           AND categoryId = :categoryId
-          AND (name LIKE :qRaw OR name LIKE :qLower OR name LIKE :qUpper OR name LIKE :qTitle)
+          AND (normalizedName LIKE :normPattern OR name LIKE :rawPattern)
         """
     )
     suspend fun countSearchInCategory(
         profileId: String,
         mediaType: String,
         categoryId: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String
+        normPattern: String,
+        rawPattern: String
     ): Int
 }
 
@@ -206,6 +194,15 @@ interface EpgDao {
         profileId: String,
         streamId: String,
         nowMs: Long
+    ): List<EpgEntity>
+
+    @Query(
+        "SELECT * FROM epg_programs WHERE profileId = :profileId AND streamId = :streamId AND endMs >= :fromMs ORDER BY startMs ASC LIMIT 120"
+    )
+    suspend fun getFullScheduleForChannel(
+        profileId: String,
+        streamId: String,
+        fromMs: Long
     ): List<EpgEntity>
 
     @Query(
@@ -269,7 +266,7 @@ interface FavoriteDao {
             AND m.mediaType = f.mediaType
             AND m.streamId = f.streamId
         WHERE f.profileId = :profileId AND f.mediaType = :mediaType
-          AND (m.name LIKE :qRaw OR m.name LIKE :qLower OR m.name LIKE :qUpper OR m.name LIKE :qTitle)
+          AND (m.normalizedName LIKE :normPattern OR m.name LIKE :rawPattern)
         ORDER BY f.addedAt DESC
         LIMIT :limit OFFSET :offset
         """
@@ -277,10 +274,8 @@ interface FavoriteDao {
     suspend fun searchFavoriteItemsPage(
         profileId: String,
         mediaType: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String,
+        normPattern: String,
+        rawPattern: String,
         limit: Int,
         offset: Int
     ): List<MediaItemEntity>
@@ -293,16 +288,14 @@ interface FavoriteDao {
             AND m.mediaType = f.mediaType
             AND m.streamId = f.streamId
         WHERE f.profileId = :profileId AND f.mediaType = :mediaType
-          AND (m.name LIKE :qRaw OR m.name LIKE :qLower OR m.name LIKE :qUpper OR m.name LIKE :qTitle)
+          AND (m.normalizedName LIKE :normPattern OR m.name LIKE :rawPattern)
         """
     )
     suspend fun countSearchFavoriteItems(
         profileId: String,
         mediaType: String,
-        qRaw: String,
-        qLower: String,
-        qUpper: String,
-        qTitle: String
+        normPattern: String,
+        rawPattern: String
     ): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -335,4 +328,40 @@ interface LockedItemDao {
 
     @Query("DELETE FROM locked_items WHERE profileId = :profileId")
     suspend fun deleteForProfile(profileId: String)
+}
+
+@Dao
+interface ReminderDao {
+    @Query("SELECT * FROM reminders WHERE profileId = :profileId ORDER BY startMs ASC")
+    suspend fun getAllForProfile(profileId: String): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders WHERE triggered = 0 AND startMs <= :nowMs ORDER BY startMs ASC")
+    suspend fun getDueReminders(nowMs: Long): List<ReminderEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM reminders WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(reminder: ReminderEntity)
+
+    @Query("UPDATE reminders SET triggered = 1 WHERE id = :id")
+    suspend fun markTriggered(id: String)
+
+    @Query("DELETE FROM reminders WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM reminders WHERE triggered = 1 AND endMs < :cutoffMs")
+    suspend fun pruneOldTriggered(cutoffMs: Long)
+}
+
+@Dao
+interface RecordingDao {
+    @Query("SELECT * FROM recordings WHERE profileId = :profileId ORDER BY startedAt DESC")
+    suspend fun getAllForProfile(profileId: String): List<RecordingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(recording: RecordingEntity)
+
+    @Query("DELETE FROM recordings WHERE id = :id")
+    suspend fun deleteById(id: String)
 }

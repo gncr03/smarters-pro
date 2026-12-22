@@ -8,6 +8,7 @@ import com.smarterspro.androidtv.data.db.ProfileEntity
 import com.smarterspro.androidtv.data.db.SeriesDetailModel
 import com.smarterspro.androidtv.data.db.SeriesEpisodeModel
 import com.smarterspro.androidtv.data.db.VodDetailModel
+import com.smarterspro.androidtv.data.search.TurkishSearchNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -19,6 +20,10 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class XtreamApiClient(private val client: OkHttpClient) {
 
@@ -138,6 +143,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                     val sid = obj.optString("stream_id").trim()
                     if (sid.isEmpty()) continue
                     val cat = obj.optString("category_id", categoryId).ifBlank { categoryId }
+                    val channelName = obj.optString("name", "Kanal ${i + 1}")
                     result.add(
                         MediaItemEntity(
                             profileId = profile.id,
@@ -145,7 +151,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             streamId = sid,
                             categoryId = cat,
                             num = obj.optInt("num", i + 1),
-                            name = obj.optString("name", "Kanal ${i + 1}"),
+                            name = channelName,
                             streamUrl = "$base/live/$userEnc/$passEnc/$sid.ts",
                             logoUrl = obj.optString("stream_icon", ""),
                             rating = "",
@@ -153,7 +159,10 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             epgChannelId = obj.optString("epg_channel_id", ""),
                             plot = "",
                             releaseYear = "",
-                            sortOrder = i
+                            sortOrder = i,
+                            normalizedName = TurkishSearchNormalizer.normalize(channelName),
+                            tvArchive = obj.optInt("tv_archive", 0),
+                            tvArchiveDuration = obj.optInt("tv_archive_duration", 0)
                         )
                     )
                 }
@@ -163,6 +172,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                     if (sid.isEmpty()) continue
                     val ext = obj.optString("container_extension", "mp4").ifBlank { "mp4" }
                     val cat = obj.optString("category_id", categoryId).ifBlank { categoryId }
+                    val movieName = obj.optString("name", "Film")
                     result.add(
                         MediaItemEntity(
                             profileId = profile.id,
@@ -170,7 +180,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             streamId = sid,
                             categoryId = cat,
                             num = i + 1,
-                            name = obj.optString("name", "Film"),
+                            name = movieName,
                             streamUrl = "$base/movie/$userEnc/$passEnc/$sid.$ext",
                             logoUrl = obj.optString("stream_icon", ""),
                             rating = obj.optString("rating", ""),
@@ -178,7 +188,8 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             epgChannelId = "",
                             plot = "",
                             releaseYear = "",
-                            sortOrder = i
+                            sortOrder = i,
+                            normalizedName = TurkishSearchNormalizer.normalize(movieName)
                         )
                     )
                 }
@@ -188,6 +199,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                     if (sid.isEmpty()) continue
                     val cat = obj.optString("category_id", categoryId).ifBlank { categoryId }
                     val release = obj.optString("releaseDate", "")
+                    val seriesName = obj.optString("name", "Dizi")
                     result.add(
                         MediaItemEntity(
                             profileId = profile.id,
@@ -195,7 +207,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             streamId = sid,
                             categoryId = cat,
                             num = i + 1,
-                            name = obj.optString("name", "Dizi"),
+                            name = seriesName,
                             streamUrl = "",
                             logoUrl = obj.optString("cover", ""),
                             rating = obj.optString("rating", ""),
@@ -203,7 +215,8 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             epgChannelId = "",
                             plot = obj.optString("plot", ""),
                             releaseYear = if (release.length >= 4) release.substring(0, 4) else release,
-                            sortOrder = i
+                            sortOrder = i,
+                            normalizedName = TurkishSearchNormalizer.normalize(seriesName)
                         )
                     )
                 }
@@ -220,19 +233,46 @@ class XtreamApiClient(private val client: OkHttpClient) {
         val raw = httpGetText(
             buildApiUrl(profile, "get_short_epg", mapOf("stream_id" to streamId, "limit" to "8"))
         )
-        val json = JSONObject(raw.ifBlank { "{}" })
-        val arr = json.optJSONArray("epg_listings") ?: return@withContext emptyList()
+        parseEpgListings(profile.id, streamId, raw)
+    }
+
+    /**
+     * Fetches full EPG schedule (past catch-up + current + upcoming programs) via Xtream get_simple_data_table.
+     */
+    suspend fun fetchFullEpg(
+        profile: ProfileEntity,
+        streamId: String
+    ): List<EpgEntity> = withContext(Dispatchers.IO) {
+        if (profile.type != "xtream") return@withContext emptyList()
+        val raw = try {
+            httpGetText(
+                buildApiUrl(profile, "get_simple_data_table", mapOf("stream_id" to streamId))
+            )
+        } catch (_: Exception) {
+            ""
+        }
+        val parsed = parseEpgListings(profile.id, streamId, raw)
+        if (parsed.isNotEmpty()) parsed else fetchShortEpg(profile, streamId)
+    }
+
+    private fun parseEpgListings(profileId: String, streamId: String, raw: String): List<EpgEntity> {
+        val json = try {
+            JSONObject(raw.ifBlank { "{}" })
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val arr = json.optJSONArray("epg_listings") ?: return emptyList()
         val now = System.currentTimeMillis()
         val list = ArrayList<EpgEntity>(arr.length())
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val startSec = obj.optLong("start_timestamp", 0L)
             val stopSec = obj.optLong("stop_timestamp", 0L)
-            val startMs = if (startSec > 0) startSec * 1000L else now
-            val endMs = if (stopSec > 0) stopSec * 1000L else startMs + 3600_000L
+            val startMs = if (startSec > 0L) startSec * 1000L else parseEpgDateMs(obj.optString("start", "")) ?: now
+            val endMs = if (stopSec > 0L) stopSec * 1000L else parseEpgDateMs(obj.optString("end", "")) ?: (startMs + 3600_000L)
             list.add(
                 EpgEntity(
-                    profileId = profile.id,
+                    profileId = profileId,
                     streamId = streamId,
                     title = decodeBase64Safe(obj.optString("title", "Program")),
                     description = decodeBase64Safe(obj.optString("description", "")),
@@ -242,7 +282,37 @@ class XtreamApiClient(private val client: OkHttpClient) {
                 )
             )
         }
-        list
+        return list
+    }
+
+    private fun parseEpgDateMs(dateStr: String): Long? {
+        if (dateStr.isBlank()) return null
+        return try {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(dateStr.trim())?.time
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Standard Xtream Codes Catch-up / Timeshift playback URL:
+     * {base}/timeshift/{username}/{password}/{durationMinutes}/{yyyy-MM-dd:HH-mm}/{streamId}.ts
+     */
+    fun buildCatchupUrl(
+        profile: ProfileEntity,
+        streamId: String,
+        startMs: Long,
+        endMs: Long
+    ): String {
+        val base = normalizeBase(profile.serverUrl)
+        val userEnc = encodePathSeg(profile.username)
+        val passEnc = encodePathSeg(profile.password)
+        val durationMin = (((endMs - startMs) / 60_000L).coerceIn(5L, 360L)).toInt()
+        val fmt = SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
+        val startFormatted = fmt.format(Date(startMs))
+        return "$base/timeshift/$userEnc/$passEnc/$durationMin/$startFormatted/$streamId.ts"
     }
 
     suspend fun fetchVodDetail(profile: ProfileEntity, vodId: String): VodDetailModel? =
@@ -358,6 +428,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                             )
                         }
                         idx++
+                        val itemName = pendingName.ifBlank { "Kanal $idx" }
                         items.add(
                             MediaItemEntity(
                                 profileId = profile.id,
@@ -365,7 +436,7 @@ class XtreamApiClient(private val client: OkHttpClient) {
                                 streamId = "m3u_$idx",
                                 categoryId = catId,
                                 num = idx,
-                                name = pendingName.ifBlank { "Kanal $idx" },
+                                name = itemName,
                                 streamUrl = trimmed,
                                 logoUrl = pendingLogo,
                                 rating = "",
@@ -373,7 +444,8 @@ class XtreamApiClient(private val client: OkHttpClient) {
                                 epgChannelId = "",
                                 plot = "",
                                 releaseYear = "",
-                                sortOrder = idx
+                                sortOrder = idx,
+                                normalizedName = TurkishSearchNormalizer.normalize(itemName)
                             )
                         )
                         pendingName = ""

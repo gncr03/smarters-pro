@@ -3,6 +3,7 @@ package com.smarterspro.androidtv.ui.adapters
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -31,6 +32,7 @@ class ChannelAdapter(
 
     private var favoriteIds: Set<String> = emptySet()
     private var lockedIds: Set<String> = emptySet()
+    private val nowPlayingMap = HashMap<String, String>()
 
     fun setFavoriteIds(ids: Set<String>) {
         favoriteIds = ids
@@ -58,13 +60,41 @@ class ChannelAdapter(
         if (idx >= 0) notifyItemChanged(idx, PAYLOAD_STATE)
     }
 
+    /**
+     * Updates the now-playing program & end-time subtitle beside a single channel row with zero image reload.
+     */
+    fun updateNowPlaying(streamId: String, summary: String) {
+        if (nowPlayingMap[streamId] == summary) return
+        nowPlayingMap[streamId] = summary
+        val idx = currentList.indexOfFirst { it.streamId == streamId }
+        if (idx >= 0) notifyItemChanged(idx, PAYLOAD_STATE)
+    }
+
+    fun clearNowPlayingCache() {
+        nowPlayingMap.clear()
+    }
+
     inner class VH(private val binding: ItemChannelBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
         fun bindState(item: MediaItemEntity) {
             val isPlaying = item.streamId == playingStreamId
-            binding.tvChannelSub.text = if (isPlaying) "● Oynatılıyor" else "CANLI"
+            val epgSummary = nowPlayingMap[item.streamId].orEmpty()
+            binding.tvChannelSub.text = when {
+                epgSummary.isNotBlank() && isPlaying -> "● $epgSummary"
+                epgSummary.isNotBlank() -> epgSummary
+                isPlaying -> "● Oynatılıyor"
+                else -> "CANLI"
+            }
+            binding.tvChannelSub.setTextColor(
+                ContextCompat.getColor(
+                    binding.root.context,
+                    if (epgSummary.isNotBlank() || isPlaying) R.color.tv_gold_light else R.color.tv_text_muted
+                )
+            )
             binding.root.isSelected = isPlaying
+            binding.tvArchiveBadge.visibility =
+                if (item.tvArchive == 1) View.VISIBLE else View.GONE
             binding.tvLockIcon.visibility =
                 if (lockedIds.contains(item.streamId)) View.VISIBLE else View.GONE
             binding.tvFavStar.visibility =
@@ -107,7 +137,6 @@ class ChannelAdapter(
                 }
             }
 
-            // 0ms debounce focus callback: immediately triggers background EPG lookup & pagination prefetch
             binding.root.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
                     val pos = bindingAdapterPosition
