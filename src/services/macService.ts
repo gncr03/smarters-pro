@@ -40,6 +40,7 @@ export interface MacDeviceRecord {
   status: 'active' | 'suspended';
   ownerId: string;
   activePlaylist: ActiveMacPlaylistSnapshot | null;
+  expiresAt: number | null;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -136,10 +137,56 @@ function parseActivePlaylist(raw: unknown): ActiveMacPlaylistSnapshot | null {
   };
 }
 
+const MAX_EXPIRES_AT_MS = 4102444800000; // 2100-01-01T00:00:00Z
+
+function sanitizeExpiresAt(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.min(Math.floor(num), MAX_EXPIRES_AT_MS);
+}
+
+export function isMacDeviceExpired(
+  dev: Pick<MacDeviceRecord, 'expiresAt'> | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!dev || typeof dev.expiresAt !== 'number' || dev.expiresAt <= 0) return false;
+  return nowMs >= dev.expiresAt;
+}
+
+export function formatExpiryDateTime(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || ms <= 0) return 'Sınırsız';
+  return new Date(ms).toLocaleString('tr-TR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatRemainingDuration(ms: number | null | undefined, nowMs = Date.now()): string {
+  if (typeof ms !== 'number' || ms <= 0) return 'Sınırsız';
+  const diff = ms - nowMs;
+  if (diff <= 0) return 'Süresi Doldu';
+  const totalMinutes = Math.ceil(diff / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  if (days >= 1) {
+    return hours > 0 ? `${days} gün ${hours} sa kaldı` : `${days} gün kaldı`;
+  }
+  if (hours >= 1) {
+    return mins > 0 ? `${hours} sa ${mins} dk kaldı` : `${hours} sa kaldı`;
+  }
+  return `${Math.max(1, mins)} dk kaldı`;
+}
+
 export async function registerOrUpdateMacDevice(params: {
   ownerId: string;
   macAddress: string;
   label: string;
+  expiresAt?: number | null;
 }): Promise<string> {
   const macId = normalizeMacId(params.macAddress);
   if (!MAC_ID_REGEX.test(macId)) {
@@ -155,10 +202,15 @@ export async function registerOrUpdateMacDevice(params: {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const existingData = snap.data();
+      const nextExpiresAt =
+        params.expiresAt !== undefined
+          ? sanitizeExpiresAt(params.expiresAt)
+          : sanitizeExpiresAt(existingData.expiresAt);
       await updateDoc(ref, {
         label: cleanLabel,
         status: 'active',
         activePlaylist: parseActivePlaylist(existingData.activePlaylist),
+        expiresAt: nextExpiresAt,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -168,6 +220,7 @@ export async function registerOrUpdateMacDevice(params: {
         status: 'active',
         ownerId: params.ownerId,
         activePlaylist: null,
+        expiresAt: sanitizeExpiresAt(params.expiresAt),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -175,6 +228,25 @@ export async function registerOrUpdateMacDevice(params: {
     return macId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function setMacDeviceExpiry(
+  macId: string,
+  expiresAt: number | null
+): Promise<void> {
+  const cleanMacId = normalizeMacId(macId);
+  if (!MAC_ID_REGEX.test(cleanMacId)) {
+    throw new Error('Geçerli bir MAC adresi bulunamadı.');
+  }
+  const docPath = `macDevices/${cleanMacId}`;
+  try {
+    await updateDoc(doc(db, 'macDevices', cleanMacId), {
+      expiresAt: sanitizeExpiresAt(expiresAt),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, docPath);
   }
 }
 
@@ -414,6 +486,7 @@ export function subscribeToOwnerMacDevices(
           status: data.status === 'suspended' ? 'suspended' : 'active',
           ownerId: String(data.ownerId || ''),
           activePlaylist: parseActivePlaylist(data.activePlaylist),
+          expiresAt: sanitizeExpiresAt(data.expiresAt),
           createdAt: data.createdAt as Timestamp | undefined,
           updatedAt: data.updatedAt as Timestamp | undefined,
         };
@@ -433,6 +506,8 @@ export function subscribeToOwnerMacDevices(
 
 interface FirestoreRestValue {
   stringValue?: string;
+  integerValue?: string | number;
+  doubleValue?: number;
   nullValue?: null;
   mapValue?: {fields?: Record<string, FirestoreRestValue>};
 }
@@ -456,6 +531,7 @@ function parseFirestoreRestMacDevice(
       m3uUrl: plFields.m3uUrl?.stringValue || '',
     };
   }
+  const rawExp = fields.expiresAt?.integerValue ?? fields.expiresAt?.doubleValue ?? null;
   return {
     macId,
     macAddress: str('macAddress') || formatMacAddress(macId),
@@ -463,6 +539,7 @@ function parseFirestoreRestMacDevice(
     status: str('status') === 'suspended' ? 'suspended' : 'active',
     ownerId: str('ownerId'),
     activePlaylist,
+    expiresAt: sanitizeExpiresAt(rawExp),
   };
 }
 
@@ -540,7 +617,8 @@ async function fetchMacDeviceViaRest(macId: string): Promise<MacDeviceRecord | n
 function getDeviceSignature(dev: MacDeviceRecord | null): string {
   if (!dev) return 'NULL';
   const pl = dev.activePlaylist;
-  return `${dev.macId}|${dev.status}|${pl ? `${pl.id}|${pl.name}|${pl.type}|${pl.serverUrl}|${pl.username}|${pl.password}|${pl.m3uUrl}` : 'NONE'}`;
+  const exp = dev.expiresAt ?? 'INF';
+  return `${dev.macId}|${dev.status}|${exp}|${pl ? `${pl.id}|${pl.name}|${pl.type}|${pl.serverUrl}|${pl.username}|${pl.password}|${pl.m3uUrl}` : 'NONE'}`;
 }
 
 export function subscribeToMacDevice(
@@ -595,6 +673,7 @@ export function subscribeToMacDevice(
         status: data.status === 'suspended' ? 'suspended' : 'active',
         ownerId: String(data.ownerId || ''),
         activePlaylist: parseActivePlaylist(data.activePlaylist),
+        expiresAt: sanitizeExpiresAt(data.expiresAt),
         createdAt: data.createdAt as Timestamp | undefined,
         updatedAt: data.updatedAt as Timestamp | undefined,
       });

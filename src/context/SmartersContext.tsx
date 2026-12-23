@@ -10,6 +10,7 @@ import {auth, signInWithGoogle, signOutFirebase} from '../services/firebase';
 import {parseM3uPlaylist} from '../services/m3uParser';
 import {
   getOrCreateDeviceIdentity,
+  isMacDeviceExpired,
   subscribeToMacDevice,
   type ActiveMacPlaylistSnapshot,
   type DeviceIdentity,
@@ -101,6 +102,8 @@ interface SmartersContextValue {
   authReady: boolean;
   macDevice: MacDeviceRecord | null;
   macSnapshotReady: boolean;
+  macExpired: boolean;
+  macExpiresAt: number | null;
   macRevokedNotice: string | null;
   clearMacRevokedNotice: () => void;
   signInPanel: () => Promise<void>;
@@ -127,6 +130,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
   const [macDevice, setMacDevice] = useState<MacDeviceRecord | null>(null);
   const [macDeviceLoaded, setMacDeviceLoaded] = useState(false);
   const [macRevokedNotice, setMacRevokedNotice] = useState<string | null>(null);
+  const [expiryNowMs, setExpiryNowMs] = useState(() => Date.now());
   const autoTriedMacPlaylistSigRef = useRef<string | null>(null);
   const manualLogoutMacPlaylistSigRef = useRef<string | null>(null);
 
@@ -230,6 +234,25 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
   }, [deviceIdentity.macId]);
 
   const macSnapshotReady = macDeviceLoaded;
+  const macExpiresAt = macDevice?.expiresAt ?? null;
+  const macExpired = isMacDeviceExpired(macDevice, expiryNowMs);
+
+  // Live ticker so expiration triggers the instant the deadline passes even during playback
+  useEffect(() => {
+    if (!macExpiresAt) return;
+    setExpiryNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setExpiryNowMs(Date.now());
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [macExpiresAt]);
+
+  // Immediately stop any active video player the moment MAC expiration hits
+  useEffect(() => {
+    if (macExpired && screen !== 'mac_panel') {
+      setActivePlayer(null);
+    }
+  }, [macExpired, screen]);
 
   // INSTANT STREAM REVOCATION: when playlist is deleted or MAC device is suspended/removed in the panel
   useEffect(() => {
@@ -240,7 +263,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
     const deviceRemoved = macDevice === null;
 
     // Reset auto-try marker when playlist is cleared so a re-upload auto-loads cleanly
-    if (!activeMacPl || deviceSuspended || deviceRemoved) {
+    if (!activeMacPl || deviceSuspended || deviceRemoved || macExpired) {
       autoTriedMacPlaylistSigRef.current = null;
       manualLogoutMacPlaylistSigRef.current = null;
     }
@@ -540,6 +563,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     if (!macSnapshotReady || isLoading) return;
     if (screen === 'mac_panel') return;
+    if (macExpired) return;
     if (!macDevice || macDevice.status !== 'active' || !macDevice.activePlaylist) return;
 
     const assignedPl = macDevice.activePlaylist;
@@ -572,6 +596,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
     screen,
     connectMacPlaylist,
     deviceIdentity.macId,
+    macExpired,
   ]);
 
   const openSavedProfile = useCallback(
@@ -825,6 +850,8 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         authReady,
         macDevice,
         macSnapshotReady,
+        macExpired,
+        macExpiresAt,
         macRevokedNotice,
         clearMacRevokedNotice: () => setMacRevokedNotice(null),
         signInPanel,

@@ -18,5 +18,5 @@
 8. **Cross-Owner Playlist Hijack**: `CREATE /macDevices/VICTIMMAC001/playlists/pl1` as non-owner user.
 9. **Immutable Field Mutation**: `UPDATE /macDevices/A43B9F12C855` attempting to change `ownerId` or `createdAt`.
 10. **Client Timestamp Forgery**: `CREATE /macDevices/A43B9F12C855` with `createdAt` in the past (`!= request.time`).
-11. **Value Poisoning / Oversized Payload**: `UPDATE /macDevices/A43B9F12C855/playlists/pl1` setting `m3uUrl` to a 5,000-character string or boolean.
+11. **Value Poisoning / Oversized Payload**: `UPDATE /macDevices/A43B9F12C855/playlists/pl1` setting `m3uUrl` to a 5,000-character string or boolean, or setting `expiresAt` on `macDevices` to a string or negative integer.
 12. **Blanket List Scraping**: `LIST /macDevices` without filtering by `ownerId == request.auth.uid` as a non-admin user.

@@ -1,4 +1,4 @@
-import {RotateCw} from 'lucide-react';
+import {AlertTriangle, RefreshCw, RotateCw} from 'lucide-react';
 import {useCallback, useRef, useState} from 'react';
 import {
   AccountInfoScreen,
@@ -20,9 +20,19 @@ import {SplashIntro} from './components/SplashIntro';
 import {TopBar} from './components/TopBar';
 import {SmartersProvider, useSmarters} from './context/SmartersContext';
 import {useTvRemoteNavigation} from './hooks/useTvRemoteNavigation';
+import {formatExpiryDateTime} from './services/macService';
 
 function SmartersShell() {
-  const {screen, setScreen, activeProfile, activePlayer, closePlayer} = useSmarters();
+  const {
+    screen,
+    setScreen,
+    activeProfile,
+    activePlayer,
+    closePlayer,
+    deviceIdentity,
+    macExpired,
+    macExpiresAt,
+  } = useSmarters();
   const [dismissPortraitBanner, setDismissPortraitBanner] = useState(false);
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [showSplash, setShowSplash] = useState(() => screen !== 'mac_panel');
@@ -130,7 +140,50 @@ function SmartersShell() {
         )}
       </div>
 
-      {activePlayer && (
+      {macExpired && screen !== 'mac_panel' && (
+        <div className="fixed inset-0 z-[80] bg-black/95 backdrop-blur-md flex items-center justify-center p-6">
+          <div className="w-full max-w-lg rounded-2xl bg-[#0C0F14] border border-rose-500/45 p-8 text-center space-y-6 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl font-bold text-white tracking-tight">
+                UYGULAMA SÜRESİ DOLDU
+              </h1>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Bu cihaza tanımlı kullanım süresi sona erdiği için uygulama kilitlendi.
+                Süre uzatmak için aşağıdaki MAC adresini yöneticinize iletin.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-black/80 border border-amber-500/35 p-4 space-y-1.5">
+              <div className="text-[11px] uppercase tracking-widest text-slate-400 font-semibold">
+                CİHAZ MAC ADRESİ
+              </div>
+              <div className="font-mono text-2xl font-bold text-amber-300 tracking-wider">
+                {deviceIdentity.macAddress}
+              </div>
+              {macExpiresAt && (
+                <div className="text-xs text-rose-300 pt-1">
+                  Süre Bitiş Tarihi: {formatExpiryDateTime(macExpiresAt)}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full inline-flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-[#006B7D] hover:bg-[#008299] text-white font-semibold text-sm transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Süreyi Yeniden Kontrol Et
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activePlayer && !(macExpired && screen !== 'mac_panel') && (
         <CinemaOverlayPlayer media={activePlayer} onClose={closePlayer} />
       )}
 

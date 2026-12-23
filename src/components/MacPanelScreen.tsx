@@ -1,11 +1,14 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  CalendarClock,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  Infinity as InfinityIcon,
   Link2,
   LogOut,
   Monitor,
@@ -27,11 +30,15 @@ import {
   assignPlaylistToMac,
   deleteMacDeviceWithPlaylists,
   deleteMacPlaylist,
+  formatExpiryDateTime,
   formatMacAddress,
+  formatRemainingDuration,
+  isMacDeviceExpired,
   isValidMacInput,
   normalizeMacId,
   registerOrUpdateMacDevice,
   setActiveMacPlaylist,
+  setMacDeviceExpiry,
   setMacDeviceStatus,
   subscribeToMacPlaylists,
   subscribeToOwnerMacDevices,
@@ -42,6 +49,39 @@ import {
 import {SmartersLogo} from './SmartersLogo';
 
 type AssignTab = 'xtream' | 'm3u_url';
+type DurationPreset = 'unlimited' | '1d' | '7d' | '30d' | '90d' | '180d' | '365d' | 'custom';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function toDateTimeLocalValue(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function presetToExpiresAt(preset: DurationPreset, customValue: string): number | null {
+  const now = Date.now();
+  switch (preset) {
+    case 'unlimited':
+      return null;
+    case '1d':
+      return now + 1 * DAY_MS;
+    case '7d':
+      return now + 7 * DAY_MS;
+    case '30d':
+      return now + 30 * DAY_MS;
+    case '90d':
+      return now + 90 * DAY_MS;
+    case '180d':
+      return now + 180 * DAY_MS;
+    case '365d':
+      return now + 365 * DAY_MS;
+    case 'custom': {
+      const parsed = Date.parse(customValue);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+  }
+}
 
 export function MacPanelScreen() {
   const {
@@ -62,6 +102,14 @@ export function MacPanelScreen() {
 
   const [newMacInput, setNewMacInput] = useState(deviceIdentity.macAddress);
   const [newLabelInput, setNewLabelInput] = useState('Bu Cihaz (Oynatıcı)');
+  const [newDurationPreset, setNewDurationPreset] = useState<DurationPreset>('unlimited');
+  const [newCustomExpiry, setNewCustomExpiry] = useState(() =>
+    toDateTimeLocalValue(Date.now() + 30 * DAY_MS)
+  );
+  const [selectedCustomExpiry, setSelectedCustomExpiry] = useState(() =>
+    toDateTimeLocalValue(Date.now() + 30 * DAY_MS)
+  );
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const [assignTab, setAssignTab] = useState<AssignTab>('xtream');
   const [plName, setPlName] = useState('');
@@ -83,6 +131,11 @@ export function MacPanelScreen() {
   const [editServer, setEditServer] = useState('');
   const [editM3uUrl, setEditM3uUrl] = useState('');
   const [showEditPass, setShowEditPass] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useTvBackHandler(() => {
     if (editingPlaylist) {
@@ -131,6 +184,14 @@ export function MacPanelScreen() {
 
   const selectedDevice = devices.find((d) => d.macId === selectedMacId) || null;
 
+  useEffect(() => {
+    if (selectedDevice?.expiresAt && selectedDevice.expiresAt > 0) {
+      setSelectedCustomExpiry(toDateTimeLocalValue(selectedDevice.expiresAt));
+    } else {
+      setSelectedCustomExpiry(toDateTimeLocalValue(Date.now() + 30 * DAY_MS));
+    }
+  }, [selectedDevice?.macId, selectedDevice?.expiresAt]);
+
   const handleCopyMac = () => {
     navigator.clipboard?.writeText(deviceIdentity.macAddress).catch(() => {});
     setCopiedMac(true);
@@ -145,17 +206,49 @@ export function MacPanelScreen() {
       showNotice('err', 'Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55).');
       return;
     }
+    const expiresAt = presetToExpiresAt(newDurationPreset, newCustomExpiry);
+    if (newDurationPreset === 'custom' && expiresAt === null) {
+      showNotice('err', 'Lütfen geçerli bir bitiş tarihi ve saati seçin.');
+      return;
+    }
     setBusy(true);
     try {
       const macId = await registerOrUpdateMacDevice({
         ownerId: firebaseUser.uid,
         macAddress: newMacInput,
         label: newLabelInput,
+        expiresAt,
       });
       setSelectedMacId(macId);
-      showNotice('ok', `${formatMacAddress(macId)} MAC adresi panele kaydedildi.`);
+      const expText = expiresAt ? ` (Bitiş: ${formatExpiryDateTime(expiresAt)})` : ' (Sınırsız)';
+      showNotice('ok', `${formatMacAddress(macId)} MAC adresi panele kaydedildi${expText}.`);
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'MAC adresi kaydedilemedi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateDeviceExpiry = async (
+    dev: MacDeviceRecord,
+    nextExpiresAt: number | null,
+    summaryLabel: string
+  ) => {
+    setFeedback(null);
+    setBusy(true);
+    try {
+      await setMacDeviceExpiry(dev.macId, nextExpiresAt);
+      setNowTick(Date.now());
+      showNotice(
+        'ok',
+        nextExpiresAt === null
+          ? `${dev.macAddress} için süre kısıtlaması kaldırıldı (Sınırsız).`
+          : nextExpiresAt <= Date.now()
+            ? `${dev.macAddress} kullanım süresi sonlandırıldı; cihaz ekranı anında kilitlenir.`
+            : `${dev.macAddress} süresi güncellendi (${summaryLabel} — Bitiş: ${formatExpiryDateTime(nextExpiresAt)}).`
+      );
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Süre güncellenemedi.');
     } finally {
       setBusy(false);
     }
@@ -525,6 +618,7 @@ export function MacPanelScreen() {
                       {devices.map((dev) => {
                         const isSelected = dev.macId === selectedMacId;
                         const isCurrent = dev.macId === deviceIdentity.macId;
+                        const expired = isMacDeviceExpired(dev, nowTick);
                         return (
                           <div
                             key={dev.macId}
@@ -553,16 +647,41 @@ export function MacPanelScreen() {
                                     ? ` · Aktif: ${dev.activePlaylist.name}`
                                     : ' · Liste yok'}
                                 </div>
+                                <div
+                                  className={`text-[11px] mt-1 flex items-center gap-1 ${
+                                    expired
+                                      ? 'text-rose-400 font-semibold'
+                                      : dev.expiresAt
+                                        ? 'text-amber-300'
+                                        : 'text-slate-500'
+                                  }`}
+                                >
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  {dev.expiresAt ? (
+                                    <span>
+                                      Bitiş: {formatExpiryDateTime(dev.expiresAt)} (
+                                      {formatRemainingDuration(dev.expiresAt, nowTick)})
+                                    </span>
+                                  ) : (
+                                    <span>Süre: Sınırsız</span>
+                                  )}
+                                </div>
                               </div>
 
                               <span
                                 className={`text-[11px] font-semibold shrink-0 ${
-                                  dev.status === 'active'
-                                    ? 'text-emerald-400'
-                                    : 'text-rose-400'
+                                  expired
+                                    ? 'text-rose-400'
+                                    : dev.status === 'active'
+                                      ? 'text-emerald-400'
+                                      : 'text-amber-400'
                                 }`}
                               >
-                                {dev.status === 'active' ? 'Aktif' : 'Askıda'}
+                                {expired
+                                  ? 'Süresi Doldu'
+                                  : dev.status === 'active'
+                                    ? 'Aktif'
+                                    : 'Askıda'}
                               </span>
                             </div>
 
@@ -637,6 +756,39 @@ export function MacPanelScreen() {
                         className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-500"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Kullanım Süresi (Lisans)
+                      </label>
+                      <select
+                        value={newDurationPreset}
+                        onChange={(e) => setNewDurationPreset(e.target.value as DurationPreset)}
+                        className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-500"
+                      >
+                        <option value="unlimited">Sınırsız</option>
+                        <option value="1d">1 Gün (Test)</option>
+                        <option value="7d">7 Gün (1 Hafta)</option>
+                        <option value="30d">1 Ay (30 Gün)</option>
+                        <option value="90d">3 Ay (90 Gün)</option>
+                        <option value="180d">6 Ay (180 Gün)</option>
+                        <option value="365d">1 Yıl (365 Gün)</option>
+                        <option value="custom">Özel Bitiş Tarihi / Saati</option>
+                      </select>
+                    </div>
+                    {newDurationPreset === 'custom' && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Bitiş Tarihi ve Saati
+                        </label>
+                        <input
+                          type="datetime-local"
+                          required
+                          value={newCustomExpiry}
+                          onChange={(e) => setNewCustomExpiry(e.target.value)}
+                          className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={busy}
@@ -648,8 +800,126 @@ export function MacPanelScreen() {
                 </section>
               </div>
 
-              {/* RIGHT: Assigned Playlists & Upload Playlist to Selected MAC */}
+              {/* RIGHT: MAC Expiry Manager + Assigned Playlists & Upload Playlist to Selected MAC */}
               <div className="lg:col-span-7 space-y-6">
+                {/* MAC Usage Duration / License Manager */}
+                {selectedDevice && (
+                  <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+                          <CalendarClock className="w-4 h-4 text-amber-400" />
+                          MAC Kullanım Süresi Tanımlama
+                        </h2>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Seçili MAC:{' '}
+                          <span className="font-mono font-semibold text-sky-300">
+                            {selectedDevice.macAddress}
+                          </span>{' '}
+                          — Süre dolduğunda cihazda uygulama otomatik kilitlenir ve ekranda MAC adresi ile süre bitti uyarısı gösterilir.
+                        </p>
+                      </div>
+
+                      <div
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${
+                          isMacDeviceExpired(selectedDevice, nowTick)
+                            ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                            : selectedDevice.expiresAt
+                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        }`}
+                      >
+                        {selectedDevice.expiresAt
+                          ? `${formatRemainingDuration(selectedDevice.expiresAt, nowTick)} · ${formatExpiryDateTime(selectedDevice.expiresAt)}`
+                          : 'Sınırsız Kullanım'}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        {label: '1 Gün', days: 1},
+                        {label: '7 Gün', days: 7},
+                        {label: '1 Ay (30 Gün)', days: 30},
+                        {label: '3 Ay', days: 90},
+                        {label: '6 Ay', days: 180},
+                        {label: '1 Yıl', days: 365},
+                      ].map((opt) => (
+                        <button
+                          key={opt.days}
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void handleUpdateDeviceExpiry(
+                              selectedDevice,
+                              Date.now() + opt.days * DAY_MS,
+                              opt.label
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-[#006B7D] border border-slate-700 hover:border-[#00A8C6] text-xs font-semibold text-slate-200 hover:text-white cursor-pointer disabled:opacity-50"
+                        >
+                          +{opt.label}
+                        </button>
+                      ))}
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleUpdateDeviceExpiry(selectedDevice, null, 'Sınırsız')
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-xs font-semibold text-emerald-300 cursor-pointer disabled:opacity-50"
+                      >
+                        <InfinityIcon className="w-3.5 h-3.5" />
+                        Sınırsız Yap
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleUpdateDeviceExpiry(
+                            selectedDevice,
+                            Date.now() - 1000,
+                            'Süre Bitirildi'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 border border-rose-500/40 text-xs font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+                      >
+                        Süreyi Şimdi Bitir
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 pt-1">
+                      <div className="flex-1">
+                        <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                          Özel Bitiş Tarihi ve Saati
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={selectedCustomExpiry}
+                          onChange={(e) => setSelectedCustomExpiry(e.target.value)}
+                          className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          const parsed = Date.parse(selectedCustomExpiry);
+                          if (!Number.isFinite(parsed) || parsed <= 0) {
+                            showNotice('err', 'Geçerli bir bitiş tarihi ve saati seçin.');
+                            return;
+                          }
+                          void handleUpdateDeviceExpiry(selectedDevice, parsed, 'Özel Tarih');
+                        }}
+                        className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        Bitiş Tarihini Kaydet
+                      </button>
+                    </div>
+                  </section>
+                )}
+
                 {/* Active Playlists for Selected MAC */}
                 <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-6 space-y-4">
                   <div>
@@ -710,7 +980,9 @@ export function MacPanelScreen() {
                                   Aktif Yap
                                 </button>
                               )}
-                              {isThisDevice && selectedDevice?.status !== 'suspended' && (
+                              {isThisDevice &&
+                                selectedDevice?.status !== 'suspended' &&
+                                !isMacDeviceExpired(selectedDevice, nowTick) && (
                                 <button
                                   type="button"
                                   disabled={isLoading || busy}

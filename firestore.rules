@@ -79,6 +79,7 @@ service cloud.firestore {
           'status',
           'ownerId',
           'activePlaylist',
+          'expiresAt',
           'createdAt',
           'updatedAt'
         ])
@@ -86,6 +87,7 @@ service cloud.firestore {
         && data.macAddress.size() == 17
         && data.macAddress.matches('^([0-9A-F]{2}:){5}[0-9A-F]{2}$')
         && (!('deviceKey' in data) || (data.deviceKey is string && data.deviceKey.size() <= 12))
+        && (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is int && data.expiresAt >= 0 && data.expiresAt <= 4102444800000))
         && data.label is string
         && data.label.size() >= 1
         && data.label.size() <= 80
@@ -157,7 +159,7 @@ service cloud.firestore {
 
     // Registered MAC devices
     match /macDevices/{macId} {
-      // Single-document lookup by exact 48-bit MAC ID allows TV/player auto-sync without Google login on TV;
+      // Single-document lookup by exact 48-bit MAC ID allows TV/player auto-sync and expiry check without Google login on TV;
       // list/create/update/delete remain strictly restricted to verified owners and admins.
       allow get: if isValidMacId(macId);
 
@@ -183,7 +185,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['label', 'status', 'activePlaylist', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['label', 'status', 'activePlaylist', 'expiresAt', 'updatedAt'])
           )
         );
 

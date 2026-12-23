@@ -19,6 +19,7 @@ import com.smarterspro.androidtv.R
 import com.smarterspro.androidtv.data.db.MediaItemEntity
 import com.smarterspro.androidtv.data.db.ProfileEntity
 import com.smarterspro.androidtv.data.db.ReminderEntity
+import com.smarterspro.androidtv.data.network.MacDeviceManager
 import com.smarterspro.androidtv.data.network.MacFetchResult
 import com.smarterspro.androidtv.data.playback.WatchProgressManager
 import com.smarterspro.androidtv.databinding.ActivityMainBinding
@@ -78,6 +79,7 @@ class MainActivity : AppCompatActivity() {
     private var macSyncLoopJob: Job? = null
     private var reminderLoopJob: Job? = null
     private var isMacSyncing: Boolean = false
+    private var isMacLicenseExpired: Boolean = false
     var lastMacStatusMessage: String =
         "Web MAC Panelinden bu adrese liste eklediğinizde otomatik yüklenir."
         private set
@@ -91,8 +93,11 @@ class MainActivity : AppCompatActivity() {
 
         setupTopNav()
         setupFullscreenControls()
-        loadInitialProfile()
-        runSilentOtaCheck()
+        setupMacExpiredOverlay()
+        if (!checkCachedMacExpiry()) {
+            loadInitialProfile()
+            runSilentOtaCheck()
+        }
     }
 
     override fun onStart() {
@@ -159,10 +164,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showDueReminderPopup(reminder: ReminderEntity) {
+        if (isMacLicenseExpired) return
         AlertDialog.Builder(this, R.style.Theme_GncrTv_Dialog)
             .setTitle("🔔 Hatırlatma Zamanı!")
             .setMessage("${reminder.programTitle}\nKanal: ${reminder.channelName}\nYayın başlamak üzere!")
             .setPositiveButton("▶ Şimdi İzle") { _, _ ->
+                if (isMacLicenseExpired) return@setPositiveButton
                 if (isFullscreenOpen) {
                     closeFullscreenPlayer()
                 }
@@ -182,7 +189,7 @@ class MainActivity : AppCompatActivity() {
      * then reloads the currently active tab immediately without losing Favorites or Locks.
      */
     private fun handleTopRefresh() {
-        if (!binding.tabRefresh.isEnabled) return
+        if (isMacLicenseExpired || !binding.tabRefresh.isEnabled) return
         binding.tabRefresh.isEnabled = false
         binding.tabRefresh.text = "Yenileniyor..."
         Toast.makeText(this, "Canlı TV, Filmler ve Diziler yenileniyor...", Toast.LENGTH_SHORT).show()
@@ -356,6 +363,7 @@ class MainActivity : AppCompatActivity() {
             val remote = app.otaManager.fetchLatestManifest() ?: return@launch
             if (remote.versionCode > app.otaManager.currentVersionCode() &&
                 !isFinishing &&
+                !isMacLicenseExpired &&
                 supportFragmentManager.findFragmentByTag("ota_dialog") == null
             ) {
                 OtaUpdateDialogFragment.newInstance(autoTriggered = true)
@@ -380,6 +388,69 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupMacExpiredOverlay() {
+        binding.btnRecheckMacExpiry.setOnClickListener {
+            Toast.makeText(this, "MAC süresi panelden kontrol ediliyor...", Toast.LENGTH_SHORT).show()
+            triggerMacSyncNow(forceReload = true)
+        }
+        binding.btnExpiredExit.setOnClickListener {
+            finishAffinity()
+        }
+    }
+
+    private fun checkCachedMacExpiry(): Boolean {
+        val identity = app.macManager.getDeviceIdentity()
+        val cachedExp = app.macManager.getCachedExpiry(identity.macId)
+        if (cachedExp != null && app.macManager.currentServerTimeMs() >= cachedExp) {
+            enforceMacExpiredLock(identity.macAddress, cachedExp)
+            return true
+        }
+        return false
+    }
+
+    private fun enforceMacExpiredLock(macAddress: String, expiresAtMs: Long?) {
+        val alreadyLocked = isMacLicenseExpired
+        isMacLicenseExpired = true
+
+        if (isFullscreenOpen) {
+            fullscreenOnExitReattach = null
+            fullscreenOnChannelChanged = null
+            closeFullscreenPlayer()
+        }
+        app.streamRecorder.stopRecording()
+        app.playerManager.attachToView(null)
+        app.playerManager.stopPlayback()
+
+        binding.mainShell.visibility = View.GONE
+        binding.fullscreenPlayerContainer.visibility = View.GONE
+        binding.tvExpiredMacAddress.text = macAddress
+        binding.tvExpiredDateInfo.text = if (expiresAtMs != null && expiresAtMs > 0L) {
+            "Süre Bitiş Tarihi: ${MacDeviceManager.formatExpiryDate(expiresAtMs)}"
+        } else {
+            "Tanımlanan kullanım süresi sona erdi."
+        }
+        binding.macExpiredOverlay.visibility = View.VISIBLE
+
+        if (!alreadyLocked || (!binding.btnRecheckMacExpiry.hasFocus() && !binding.btnExpiredExit.hasFocus())) {
+            binding.btnRecheckMacExpiry.post {
+                if (isMacLicenseExpired && !isFinishing) {
+                    binding.btnRecheckMacExpiry.requestFocus()
+                }
+            }
+        }
+    }
+
+    private fun clearMacExpiredLock() {
+        if (!isMacLicenseExpired) return
+        isMacLicenseExpired = false
+        binding.macExpiredOverlay.visibility = View.GONE
+        binding.mainShell.visibility = View.VISIBLE
+        if (supportFragmentManager.findFragmentById(R.id.fragmentContainer) == null) {
+            loadInitialProfile()
+            runSilentOtaCheck()
+        }
+    }
+
     /**
      * Lightweight background MAC panel polling (15s interval while app is visible).
      * Runs strictly on Dispatchers.IO via OkHttp REST; zero impact on ExoPlayer or D-Pad navigation.
@@ -388,6 +459,7 @@ class MainActivity : AppCompatActivity() {
         macSyncLoopJob?.cancel()
         macSyncLoopJob = lifecycleScope.launch {
             while (isActive) {
+                checkCachedMacExpiry()
                 performMacSync(forceReload = false)
                 delay(15_000L)
             }
@@ -407,18 +479,61 @@ class MainActivity : AppCompatActivity() {
             val identity = app.macManager.getDeviceIdentity()
             when (val result = app.macManager.fetchMacDevice(identity.macId)) {
                 is MacFetchResult.NotRegistered -> {
+                    app.macManager.clearCachedExpiry()
+                    clearMacExpiredLock()
                     publishMacStatus("Bu MAC henüz panele eklenmemiş. Web MAC Panelinden bu adresi ekleyebilirsiniz.")
                     revokeActiveMacProfileIfNeeded("MAC adresi panelden silindiği için yayın kapatıldı.")
                 }
 
                 is MacFetchResult.Error -> {
+                    checkCachedMacExpiry()
                     if (forceReload) {
                         publishMacStatus("Panel kontrol edilemedi: ${result.message}")
+                        if (isMacLicenseExpired) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Panel kontrol edilemedi: ${result.message}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
 
                 is MacFetchResult.Found -> {
                     val dev = result.device
+                    app.macManager.cacheExpiry(dev.macId, dev.expiresAtMs)
+
+                    if (dev.isExpired(app.macManager.currentServerTimeMs())) {
+                        val expStr = dev.expiresAtMs?.let { MacDeviceManager.formatExpiryDate(it) }
+                        publishMacStatus(
+                            if (expStr != null) "Uygulama süresi doldu ($expStr)."
+                            else "Uygulama kullanım süresi doldu."
+                        )
+                        enforceMacExpiredLock(dev.macAddress, dev.expiresAtMs)
+                        if (forceReload) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Bu MAC adresinin kullanım süresi hâlâ dolmuş durumda.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        return
+                    }
+
+                    val wasExpired = isMacLicenseExpired
+                    if (wasExpired) {
+                        clearMacExpiredLock()
+                        Toast.makeText(
+                            this@MainActivity,
+                            "MAC süresi yenilendi. Uygulama açıldı.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    val expSuffix = dev.expiresAtMs?.let {
+                        " • Bitiş: ${MacDeviceManager.formatExpiryDate(it)}"
+                    }.orEmpty()
+
                     val pl = dev.activePlaylist
                     if (dev.status == "suspended") {
                         publishMacStatus("Bu MAC adresi yönetim panelinden askıya alındı.")
@@ -427,7 +542,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     if (pl == null) {
-                        publishMacStatus("MAC kayıtlı (${dev.label}), panelden çalma listesi atanması bekleniyor.")
+                        publishMacStatus("MAC kayıtlı (${dev.label})$expSuffix, panelden çalma listesi atanması bekleniyor.")
                         revokeActiveMacProfileIfNeeded("MAC adresine tanımlı çalma listesi panelden kaldırıldı.")
                         return
                     }
@@ -439,15 +554,16 @@ class MainActivity : AppCompatActivity() {
 
                     val isManualSession = currentActive != null && !currentActive.id.startsWith("mac_")
                     if (isManualSession && !forceReload) {
-                        publishMacStatus("Panelde aktif liste var: ${pl.name}")
+                        publishMacStatus("Panelde aktif liste var: ${pl.name}$expSuffix")
                         return
                     }
 
                     if (!forceReload &&
+                        !wasExpired &&
                         currentSig == lastSig &&
                         currentActive?.id == expectedProfileId
                     ) {
-                        publishMacStatus("Panel senkronize: ${pl.name}")
+                        publishMacStatus("Panel senkronize: ${pl.name}$expSuffix")
                         return
                     }
 
@@ -455,8 +571,8 @@ class MainActivity : AppCompatActivity() {
                     try {
                         val syncedProfile = app.repository.syncMacPlaylist(dev.macId, pl)
                         app.macManager.setLastSyncedSignature(currentSig)
-                        publishMacStatus("Panel aktif: ${pl.name}")
-                        if (!isFinishing) {
+                        publishMacStatus("Panel aktif: ${pl.name}$expSuffix")
+                        if (!isFinishing && !isMacLicenseExpired) {
                             if (isFullscreenOpen) closeFullscreenPlayer()
                             onProfileActivated(syncedProfile)
                         }
@@ -483,7 +599,7 @@ class MainActivity : AppCompatActivity() {
             app.playerManager.attachToView(null)
             app.playerManager.stopPlayback()
             publishMacStatus(reason)
-            if (currentTab != TAB_LOGIN) {
+            if (currentTab != TAB_LOGIN && !isMacLicenseExpired) {
                 switchTab(TAB_LOGIN)
             }
         }
@@ -498,6 +614,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun switchTab(tab: String) {
+        if (isMacLicenseExpired) return
         if (tab != TAB_LOGIN && activeProfile == null) {
             currentTab = TAB_LOGIN
             replaceFragmentInstant(LoginFragment())
@@ -547,6 +664,7 @@ class MainActivity : AppCompatActivity() {
         streamUrl: String,
         onExit: (() -> Unit)? = null
     ) {
+        if (isMacLicenseExpired) return
         val profile = activeProfile
         val saved = if (profile != null) {
             app.watchProgressManager.getProgress(profile.id, mediaKey)
@@ -616,7 +734,7 @@ class MainActivity : AppCompatActivity() {
         progressKey: String? = null,
         startPositionMs: Long = 0L
     ) {
-        if (isFullscreenOpen) return
+        if (isMacLicenseExpired || isFullscreenOpen) return
         isFullscreenOpen = true
         fullscreenIsLive = isLive
         fullscreenProgressKey = if (isLive) null else progressKey
@@ -890,6 +1008,29 @@ class MainActivity : AppCompatActivity() {
      * 0ms debounce KeyEvent dispatch for TV Remote D-Pad, Seek, Search, Channel, and Double-Back Exit.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isMacLicenseExpired) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.keyCode == KeyEvent.KEYCODE_SEARCH) {
+                    return true
+                }
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastBackPressMs <= 2000L) {
+                        finishAffinity()
+                    } else {
+                        lastBackPressMs = now
+                        Toast.makeText(
+                            this,
+                            "Çıkmak için tekrar Geri tuşuna basın",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
         if (isFullscreenOpen && event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_BACK -> {

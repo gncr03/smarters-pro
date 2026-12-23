@@ -12,6 +12,10 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 data class MacIdentity(
     val macId: String,      // 12 uppercase hex chars, e.g. 02A43B9F12C8
@@ -36,10 +40,14 @@ data class MacDeviceSnapshot(
     val macAddress: String,
     val label: String,
     val status: String, // "active" | "suspended"
-    val activePlaylist: MacActivePlaylist?
+    val activePlaylist: MacActivePlaylist?,
+    val expiresAtMs: Long? = null
 ) {
+    fun isExpired(nowMs: Long): Boolean =
+        expiresAtMs != null && expiresAtMs > 0L && nowMs >= expiresAtMs
+
     fun signature(): String =
-        "$macId|$status|${activePlaylist?.signature() ?: "NONE"}"
+        "$macId|$status|${expiresAtMs ?: "NONE"}|${activePlaylist?.signature() ?: "NONE"}"
 }
 
 sealed class MacFetchResult {
@@ -58,6 +66,9 @@ class MacDeviceManager(
     private val client: OkHttpClient
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Volatile
+    private var serverTimeOffsetMs: Long = 0L
 
     fun getDeviceIdentity(): MacIdentity {
         val saved = prefs.getString(KEY_MAC_ADDRESS, "").orEmpty()
@@ -79,12 +90,14 @@ class MacDeviceManager(
         if (hex.length != 12) return null
         val formatted = formatMac(hex)
         prefs.edit().putString(KEY_MAC_ADDRESS, formatted).apply()
+        clearCachedExpiry()
         return MacIdentity(macId = hex, macAddress = formatted)
     }
 
     fun resetToDefaultMac(): MacIdentity {
         val generated = generateStableDeviceMac()
         prefs.edit().putString(KEY_MAC_ADDRESS, generated).apply()
+        clearCachedExpiry()
         return MacIdentity(macId = normalizeMacId(generated), macAddress = generated)
     }
 
@@ -97,6 +110,59 @@ class MacDeviceManager(
 
     fun clearLastSyncedSignature() {
         prefs.edit().remove(KEY_LAST_SYNCED_SIG).apply()
+    }
+
+    fun currentServerTimeMs(): Long {
+        val estimated = System.currentTimeMillis() + serverTimeOffsetMs
+        val maxSeen = prefs.getLong(KEY_MAX_SEEN_SERVER_MS, 0L)
+        return if (maxSeen > estimated) maxSeen else estimated
+    }
+
+    fun cacheExpiry(macId: String, expiresAtMs: Long?) {
+        val clean = normalizeMacId(macId)
+        val editor = prefs.edit().putString(KEY_CACHED_EXPIRY_MAC, clean)
+        if (expiresAtMs != null && expiresAtMs > 0L) {
+            editor.putLong(KEY_CACHED_EXPIRY_MS, expiresAtMs)
+        } else {
+            editor.remove(KEY_CACHED_EXPIRY_MS)
+        }
+        editor.apply()
+    }
+
+    fun getCachedExpiry(macId: String): Long? {
+        val clean = normalizeMacId(macId)
+        val savedMac = prefs.getString(KEY_CACHED_EXPIRY_MAC, "").orEmpty()
+        if (savedMac != clean) return null
+        if (!prefs.contains(KEY_CACHED_EXPIRY_MS)) return null
+        val value = prefs.getLong(KEY_CACHED_EXPIRY_MS, -1L)
+        return if (value > 0L) value else null
+    }
+
+    fun clearCachedExpiry() {
+        prefs.edit()
+            .remove(KEY_CACHED_EXPIRY_MAC)
+            .remove(KEY_CACHED_EXPIRY_MS)
+            .apply()
+    }
+
+    private fun updateServerTimeFromHeader(dateHeader: String?) {
+        if (dateHeader.isNullOrBlank()) return
+        try {
+            val parser = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+            }
+            val parsed = parser.parse(dateHeader.trim()) ?: return
+            val serverMs = parsed.time
+            if (serverMs > 1_700_000_000_000L) {
+                serverTimeOffsetMs = serverMs - System.currentTimeMillis()
+                val prevMax = prefs.getLong(KEY_MAX_SEEN_SERVER_MS, 0L)
+                if (serverMs > prevMax) {
+                    prefs.edit().putLong(KEY_MAX_SEEN_SERVER_MS, serverMs).apply()
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore unparseable Date headers
+        }
     }
 
     suspend fun fetchMacDevice(macId: String = getDeviceIdentity().macId): MacFetchResult =
@@ -124,6 +190,7 @@ class MacDeviceManager(
                     .build()
 
                 client.newCall(req).execute().use { resp ->
+                    updateServerTimeFromHeader(resp.header("Date"))
                     when (resp.code) {
                         404 -> MacFetchResult.NotRegistered
                         200 -> {
@@ -151,6 +218,22 @@ class MacDeviceManager(
         fun str(obj: JSONObject, key: String): String =
             obj.optJSONObject(key)?.optString("stringValue", "").orEmpty()
 
+        fun optLong(obj: JSONObject, key: String): Long? {
+            val field = obj.optJSONObject(key) ?: return null
+            if (field.has("nullValue")) return null
+            if (field.has("integerValue")) {
+                val parsed = field.optString("integerValue", "").toLongOrNull()
+                if (parsed != null && parsed > 0L) return parsed
+            }
+            if (field.has("doubleValue")) {
+                val parsed = field.optDouble("doubleValue", Double.NaN)
+                if (!parsed.isNaN() && !parsed.isInfinite() && parsed > 0.0) {
+                    return parsed.toLong()
+                }
+            }
+            return null
+        }
+
         val activePlFields = fields.optJSONObject("activePlaylist")
             ?.optJSONObject("mapValue")
             ?.optJSONObject("fields")
@@ -175,12 +258,14 @@ class MacDeviceManager(
         }
 
         val statusRaw = str(fields, "status")
+        val expiresAtMs = optLong(fields, "expiresAt")
         return MacDeviceSnapshot(
             macId = macId,
             macAddress = str(fields, "macAddress").ifBlank { formatMac(macId) },
             label = str(fields, "label").ifBlank { macId },
             status = if (statusRaw == "suspended") "suspended" else "active",
-            activePlaylist = activePlaylist
+            activePlaylist = activePlaylist,
+            expiresAtMs = expiresAtMs
         )
     }
 
@@ -214,6 +299,9 @@ class MacDeviceManager(
         private const val PREFS_NAME = "gncrtv_mac_prefs"
         private const val KEY_MAC_ADDRESS = "device_mac_address_v1"
         private const val KEY_LAST_SYNCED_SIG = "last_synced_mac_playlist_sig"
+        private const val KEY_CACHED_EXPIRY_MAC = "cached_mac_expiry_mac_id_v1"
+        private const val KEY_CACHED_EXPIRY_MS = "cached_mac_expiry_ms_v1"
+        private const val KEY_MAX_SEEN_SERVER_MS = "max_seen_server_time_ms_v1"
         private val HEX_ONLY = Regex("[^0-9A-F]")
 
         fun normalizeMacId(raw: String): String =
@@ -225,6 +313,11 @@ class MacDeviceManager(
             val hex = normalizeMacId(raw)
             if (hex.length != 12) return raw.trim().uppercase()
             return hex.chunked(2).joinToString(":")
+        }
+
+        fun formatExpiryDate(ms: Long): String {
+            val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR"))
+            return fmt.format(Date(ms))
         }
     }
 }

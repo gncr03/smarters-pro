@@ -1,10 +1,10 @@
 {
-  "versionCode": 21,
-  "versionName": "2.7.0",
+  "versionCode": 22,
+  "versionName": "2.8.0",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
   "apkUrls": {
     "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
     "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
   },
-  "releaseNotes": "Xtream Codes girişine şifre koruması (2189) eklendi ve Filmler ile Dizilerde yarıda bırakılan içerikler için 'Kaldığı Yerden Devam Et' veya 'Baştan Başla' seçeneği ile otomatik izleme süresi kaydı eklendi."
+  "releaseNotes": "MAC Yönetim Panelinden cihazlara kullanım süresi tanımlama özelliği eklendi. Tanımlanan süre bittiğinde uygulama kilitlenir, ekranda cihazın MAC adresi ve sürenin dolduğu bilgisi gösterilir."
 }

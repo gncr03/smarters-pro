@@ -34,6 +34,10 @@
           "type": "object",
           "description": "Currently active playlist assigned to this MAC device, or null when revoked/empty."
         },
+        "expiresAt": {
+          "type": "integer",
+          "description": "Optional UTC epoch milliseconds when this MAC device's access expires, or null for unlimited access."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
