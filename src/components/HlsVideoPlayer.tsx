@@ -139,6 +139,7 @@ export function HlsVideoPlayer({
   const isBufferingRef = useRef<boolean>(true);
   const resumeOffsetRef = useRef<number>(initialTimeSec);
   const transcodeBaseStartRef = useRef<number>(0);
+  const userPausedRef = useRef<boolean>(!autoPlay);
   const nativeRetryRef = useRef<{url: string; count: number}>({url: '', count: 0});
   const tsStallHistoryRef = useRef<{url: string; timestamps: number[]}>({
     url: '',
@@ -148,8 +149,9 @@ export function HlsVideoPlayer({
   useEffect(() => {
     resumeOffsetRef.current = initialTimeSec;
     transcodeBaseStartRef.current = 0;
+    userPausedRef.current = !autoPlay;
     nativeRetryRef.current = {url: streamUrl, count: 0};
-  }, [streamUrl, initialTimeSec]);
+  }, [streamUrl, initialTimeSec, autoPlay]);
 
   const clearWaitingTimer = useCallback(() => {
     if (waitingTimerRef.current) {
@@ -281,10 +283,13 @@ export function HlsVideoPlayer({
     }
 
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleReconnect = (delayMs = 650) => {
+    const scheduleReconnect = (delayMs = 500, resetStage = false) => {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(() => {
-        if (!cancelled) {
+        if (!cancelled && !userPausedRef.current) {
+          if (resetStage) {
+            setStageForCurrent('auto');
+          }
           setReloadNonce((n) => n + 1);
         }
       }, delayMs);
@@ -297,8 +302,9 @@ export function HlsVideoPlayer({
           setStageForCurrent('alt_hls');
           return;
         }
-        setIsBuffering(false);
-        setErrorMsg(t('playerError'));
+        setIsBuffering(true);
+        setStatusNotice('Yayın kesildi, otomatik yeniden bağlanıyor...');
+        scheduleReconnect(2500, true);
         return;
       }
 
@@ -324,9 +330,11 @@ export function HlsVideoPlayer({
         return;
       }
 
-      setIsBuffering(false);
-      setStatusNotice(null);
-      setErrorMsg(t('playerError'));
+      // Never leave the screen dead: keep retrying gently in the background until stream/network recovers
+      setIsBuffering(true);
+      setStatusNotice('Bağlantı koptu, otomatik yeniden bağlanıyor...');
+      setErrorMsg(null);
+      scheduleReconnect(3000, true);
     };
 
     const tryPlay = () => {
@@ -342,9 +350,32 @@ export function HlsVideoPlayer({
     let stalledMs = 0;
     let watchdogRecoveries = 0;
 
-    // Unified anti-freeze watchdog: bridges dropped-packet buffer holes & recovers silent stalls smoothly
+    // Unified fast anti-freeze watchdog: bridges dropped-packet buffer holes & recovers silent stalls automatically
     const watchdogTimer = window.setInterval(() => {
-      if (cancelled || video.paused || !hasStartedRef.current) {
+      if (cancelled || userPausedRef.current) {
+        stalledMs = 0;
+        lastCheckedTime = video.currentTime;
+        return;
+      }
+
+      // Auto-resume unexpected pauses (e.g. transient browser focus/audio interruption) while app is visible
+      if (video.paused && hasStartedRef.current) {
+        if (document.visibilityState === 'visible') {
+          video.play().catch(() => {});
+        }
+        stalledMs += 800;
+        if (stalledMs >= 4000) {
+          stalledMs = 0;
+          if (!isLive && video.currentTime > 1) {
+            resumeOffsetRef.current = Math.floor(transcodeBaseStartRef.current + video.currentTime);
+          }
+          teardownPlayers();
+          scheduleReconnect(400);
+        }
+        return;
+      }
+
+      if (!hasStartedRef.current) {
         stalledMs = 0;
         lastCheckedTime = video.currentTime;
         return;
@@ -375,10 +406,10 @@ export function HlsVideoPlayer({
         return;
       }
 
-      stalledMs += 1200;
+      stalledMs += 800;
 
       // 3. Micro-gap auto-jump: if a dropped packet left a small hole in video.buffered, hop right over it
-      if (stalledMs >= 2400 && buffered.length > 0) {
+      if (stalledMs >= 1600 && buffered.length > 0) {
         for (let i = 0; i < buffered.length; i++) {
           const bStart = buffered.start(i);
           const bEnd = buffered.end(i);
@@ -396,8 +427,8 @@ export function HlsVideoPlayer({
         }
       }
 
-      // 4. Mid-stall gentle recovery (6.0s frozen)
-      if (stalledMs >= 6000 && stalledMs < 10800) {
+      // 4. Mid-stall gentle recovery (3.2s frozen)
+      if (stalledMs >= 3200 && stalledMs < 5600) {
         if (engine === 'hls' && hlsRef.current && watchdogRecoveries < 2) {
           watchdogRecoveries++;
           if (watchdogRecoveries === 1) {
@@ -415,7 +446,7 @@ export function HlsVideoPlayer({
             try {
               video.currentTime = Math.max(ct + 0.2, bufEnd - 2.0);
               video.play().catch(() => {});
-              stalledMs = 2400;
+              stalledMs = 1600;
               return;
             } catch {
               // Fall through to full reconnect
@@ -424,10 +455,11 @@ export function HlsVideoPlayer({
         }
       }
 
-      // 5. Hard stall recovery (10.8s frozen on MPEG-TS, 14.4s on HLS/native)
-      const hardThreshold = engine === 'mpegts' ? 10800 : 14400;
+      // 5. Hard stall recovery (5.6s frozen on MPEG-TS, 7.2s on HLS/native)
+      const hardThreshold = engine === 'mpegts' ? 5600 : 7200;
       if (stalledMs >= hardThreshold) {
         stalledMs = 0;
+        setStatusNotice('Yayın dondu, otomatik devam ediliyor...');
 
         if (engine === 'mpegts') {
           const now = Date.now();
@@ -446,26 +478,26 @@ export function HlsVideoPlayer({
           }
 
           teardownPlayers();
-          scheduleReconnect(650);
+          scheduleReconnect(400);
           return;
         }
 
         if (engine === 'hls' && hlsRef.current) {
-          if (watchdogRecoveries < 4) {
+          if (watchdogRecoveries < 3) {
             watchdogRecoveries++;
             hlsRef.current.stopLoad();
             hlsRef.current.startLoad(-1);
             video.play().catch(() => {});
           } else {
             teardownPlayers();
-            scheduleReconnect(700);
+            scheduleReconnect(450);
           }
           return;
         }
 
         if (engine === 'native') {
           if (isLive) {
-            scheduleReconnect(750);
+            scheduleReconnect(450);
           } else if (buffered.length > 0 && buffered.end(buffered.length - 1) > ct + 0.4) {
             try {
               video.currentTime = ct + 0.25;
@@ -475,11 +507,11 @@ export function HlsVideoPlayer({
             }
           } else {
             resumeOffsetRef.current = Math.floor(transcodeBaseStartRef.current + ct);
-            scheduleReconnect(800);
+            scheduleReconnect(500);
           }
         }
       }
-    }, 1200);
+    }, 800);
 
     // Startup booster: jump past IPTV PTS-0 offsets and gracefully fail over stuck initial loads
     const startTsMs = Date.now();
@@ -818,13 +850,51 @@ export function HlsVideoPlayer({
     return true;
   }, isCssFullscreen);
 
+  // Instant auto-resume when network returns or browser tab/window returns to foreground
+  useEffect(() => {
+    const handleOnline = () => {
+      if (userPausedRef.current) return;
+      const v = videoRef.current;
+      if (!v || v.paused || isBufferingRef.current || errorMsg) {
+        if (v && !isLive && v.currentTime > 1) {
+          resumeOffsetRef.current = Math.floor(transcodeBaseStartRef.current + v.currentTime);
+        }
+        setStageForCurrent('auto');
+        setReloadNonce((n) => n + 1);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible' || userPausedRef.current) return;
+      const v = videoRef.current;
+      if (!v) return;
+      if (errorMsg) {
+        setStageForCurrent('auto');
+        setReloadNonce((n) => n + 1);
+      } else if (v.paused) {
+        v.play().catch(() => {
+          setReloadNonce((n) => n + 1);
+        });
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [errorMsg, isLive, setStageForCurrent]);
+
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
+      userPausedRef.current = false;
       v.play().catch(() => {});
       setIsPlaying(true);
     } else {
+      userPausedRef.current = true;
       v.pause();
       setIsPlaying(false);
     }
@@ -952,6 +1022,18 @@ export function HlsVideoPlayer({
           setIsPlaying(true);
         }}
         onPause={() => setIsPlaying(false)}
+        onEnded={() => {
+          if (userPausedRef.current) return;
+          const v = videoRef.current;
+          if (isLive) {
+            setStatusNotice('Yayın kesildi, otomatik devam ediliyor...');
+            setReloadNonce((n) => n + 1);
+          } else if (v && Number.isFinite(v.duration) && v.duration > 30 && v.currentTime < v.duration - 12) {
+            resumeOffsetRef.current = Math.floor(transcodeBaseStartRef.current + v.currentTime);
+            setStatusNotice('Yayın kesildi, kaldığı yerden devam ediliyor...');
+            setReloadNonce((n) => n + 1);
+          }
+        }}
         onTimeUpdate={() => {
           const v = videoRef.current;
           if (!v) return;

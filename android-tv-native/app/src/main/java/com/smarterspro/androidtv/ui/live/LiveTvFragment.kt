@@ -684,6 +684,11 @@ class LiveTvFragment : Fragment(), MainActivity.RefreshableScreen {
                     Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
                 }
             }
+
+            override fun onAutoRecovering(attempt: Int, message: String) {
+                _binding?.previewSpinner?.visibility = View.VISIBLE
+                _binding?.tvEpgNow?.text = message
+            }
         })
         binding.livePreviewPlayerView.visibility = View.VISIBLE
         playerManager.attachToView(binding.livePreviewPlayerView)

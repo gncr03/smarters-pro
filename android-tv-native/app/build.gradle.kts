@@ -8,10 +8,10 @@ plugins {
 
 val appVersionCode: Int = (project.findProperty("APP_VERSION_CODE") as String?)?.toIntOrNull()
     ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-    ?: 22
+    ?: 23
 val appVersionName: String = (project.findProperty("APP_VERSION_NAME") as String?)
     ?: System.getenv("APP_VERSION_NAME")
-    ?: "2.8.0"
+    ?: "2.9.0"
 
 val firebaseCfgFile = rootProject.file("../firebase-applet-config.json")
 @Suppress("UNCHECKED_CAST")

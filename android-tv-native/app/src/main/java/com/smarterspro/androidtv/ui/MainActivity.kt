@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.SeekBar
 import android.widget.Toast
 import kotlin.math.abs
@@ -88,6 +89,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -104,6 +106,9 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         startMacSyncLoop()
         startReminderMonitorLoop()
+        if (!isMacLicenseExpired) {
+            app.playerManager.onAppForeground()
+        }
     }
 
     private fun setupTopNav() {
@@ -797,6 +802,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onAutoRecovering(attempt: Int, message: String) {
+                if (!isFullscreenOpen) return
+                binding.fullscreenErrorBox.visibility = View.GONE
+                binding.fullscreenSpinner.visibility = View.VISIBLE
+                binding.osdSubtitle.text = message
+                if (attempt == 1 || attempt % 3 == 0) {
+                    showOsdBriefly()
+                }
+            }
+
             override fun onPlaybackEnded() {
                 val key = fullscreenProgressKey
                 val pid = activeProfile?.id
@@ -1123,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
         reminderLoopJob?.cancel()
         stopVodProgressTicker()
         resetDisplayRefreshRate()
-        app.playerManager.player.pause()
+        app.playerManager.onAppBackground()
     }
 
     interface BackPressHandler {

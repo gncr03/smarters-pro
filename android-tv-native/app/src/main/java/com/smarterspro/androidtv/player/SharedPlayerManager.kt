@@ -1,7 +1,10 @@
 package com.smarterspro.androidtv.player
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,15 +35,18 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
 import okhttp3.OkHttpClient
+import kotlin.math.abs
 
 /**
  * Reusable Singleton Media3 ExoPlayer engine tuned for Android TV Live Sports, RAW, 4K UHD, HEVC,
- * Catch-up Timeshift, Local DVR Recordings, and Automatic Low-Bandwidth Mode:
+ * Catch-up Timeshift, Local DVR Recordings, Automatic Low-Bandwidth Mode, and Zero-Intervention
+ * Freeze/Drop Auto-Resume:
  * - Hardware MediaCodec decoding + asynchronous buffer queueing + FFmpeg audio fallback (AC3/EAC3/MP2/DTS).
  * - Locked 1.0x live playback speed + disabled AudioTrackPlaybackParams (zero sports judder/titreme).
- * - Low-Bandwidth Mode: dynamically caps adaptive bitrate/resolution/fps, prefers adaptive HLS when available,
- *   and steps down automatically on repeated rebuffers so slow connections play without freezing.
- * - Supports both HTTP IPTV streams and local file:// DVR recordings cleanly.
+ * - Active 1s Stall/Freeze Watchdog: detects silent video freezes, stuck buffering, dropped sockets,
+ *   premature VOD endings, and unexpected pauses, immediately reconnecting & resuming automatically.
+ * - Preserves exact VOD position across automatic recoveries and resumes immediately on network return
+ *   or returning to foreground.
  */
 @OptIn(UnstableApi::class)
 class SharedPlayerManager(
@@ -53,9 +59,11 @@ class SharedPlayerManager(
         fun onPlayingStarted()
         fun onVideoFormatChanged(width: Int, height: Int, frameRate: Float, codecLabel: String) = Unit
         fun onLowBandwidthStepDown(message: String) = Unit
+        fun onAutoRecovering(attempt: Int, message: String) = Unit
         fun onPlaybackEnded() = Unit
     }
 
+    private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingRetryRunnable: Runnable? = null
 
@@ -70,7 +78,7 @@ class SharedPlayerManager(
 
     // DefaultDataSource wraps OkHttp for HTTP/HTTPS AND supports local file:// DVR recordings natively
     private val dataSourceFactory = DefaultDataSource.Factory(
-        context.applicationContext,
+        appContext,
         httpDataSourceFactory
     )
 
@@ -110,16 +118,37 @@ class SharedPlayerManager(
     private var hasPlayedSinceLoad: Boolean = false
     private val recentRebufferTimestamps = ArrayDeque<Long>()
 
+    // Freeze / Stall Auto-Resume State
+    private var isForeground: Boolean = true
+    private var isUserPaused: Boolean = false
+    private var isRecovering: Boolean = false
+    private var lastKnownVodPositionMs: Long = 0L
+    private var lastWatchdogPositionMs: Long = -1L
+    private var frozenTickCount: Int = 0
+    private var bufferingTickCount: Int = 0
+    private var autoReconnectAttempt: Int = 0
+    private var isWatchdogRunning: Boolean = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     private val fallbackUrls = ArrayDeque<String>()
-    private var transientRetryCount: Int = 0
     private var streamToken: Long = 0L
     private var lastLoadStartMs: Long = 0L
     private var lastReportedFormatKey: String = ""
     private var attachedView: PlayerView? = null
     private var callback: Callback? = null
 
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            if (!isWatchdogRunning) return
+            runPlaybackHealthCheck()
+            if (isWatchdogRunning) {
+                mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
+            }
+        }
+    }
+
     init {
-        val renderersFactory = DefaultRenderersFactory(context.applicationContext)
+        val renderersFactory = DefaultRenderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
             .setEnableAudioTrackPlaybackParams(false)
@@ -148,7 +177,7 @@ class SharedPlayerManager(
             .setBackBuffer(5000, false)
             .build()
 
-        trackSelector = DefaultTrackSelector(context.applicationContext)
+        trackSelector = DefaultTrackSelector(appContext)
         applyTrackSelectorParameters()
 
         val audioAttributes = AudioAttributes.Builder()
@@ -156,7 +185,7 @@ class SharedPlayerManager(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        player = ExoPlayer.Builder(context.applicationContext, renderersFactory)
+        player = ExoPlayer.Builder(appContext, renderersFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setLivePlaybackSpeedControl(liveSpeedControl)
@@ -177,24 +206,70 @@ class SharedPlayerManager(
                     }
                     Player.STATE_READY -> {
                         hasPlayedSinceLoad = true
-                        transientRetryCount = 0
+                        autoReconnectAttempt = 0
+                        isRecovering = false
+                        bufferingTickCount = 0
+                        frozenTickCount = 0
+                        lastWatchdogPositionMs = player.currentPosition.coerceAtLeast(0L)
                         callback?.onBufferingChanged(false)
                         notifyVideoFormatIfAvailable()
                         if (player.playWhenReady) {
                             callback?.onPlayingStarted()
+                        } else if (isForeground && !isUserPaused && currentUrl.isNotBlank()) {
+                            // Unexpected pause (e.g. transient system audio glitch): resume automatically
+                            player.playWhenReady = true
+                            player.play()
                         }
                     }
                     Player.STATE_ENDED -> {
                         val activeTag = player.currentMediaItem?.localConfiguration?.tag as? Long
                         if (activeTag != null && activeTag != streamToken) return
-                        if (currentIsLive && currentUrl.isNotBlank()) {
-                            handleLiveStreamRecovery("Bağlantı koptu")
+                        if (currentUrl.isBlank()) return
+
+                        if (currentIsLive) {
+                            triggerAutoRecovery("Yayın kesildi, otomatik devam ediliyor...")
                         } else {
-                            callback?.onBufferingChanged(false)
-                            callback?.onPlaybackEnded()
+                            val dur = player.duration
+                            val pos = maxOf(player.currentPosition.coerceAtLeast(0L), lastKnownVodPositionMs)
+                            val isLocalFile = currentUrl.startsWith("file://", ignoreCase = true)
+                            val endedPrematurely = !isLocalFile && dur > 30_000L && pos > 0L && pos < dur - 15_000L
+                            if (endedPrematurely && isForeground && !isUserPaused) {
+                                lastKnownVodPositionMs = pos
+                                triggerAutoRecovery("Yayın kesildi, kaldığı yerden devam ediliyor...")
+                            } else {
+                                stopWatchdog()
+                                callback?.onBufferingChanged(false)
+                                callback?.onPlaybackEnded()
+                            }
                         }
                     }
-                    Player.STATE_IDLE -> callback?.onBufferingChanged(false)
+                    Player.STATE_IDLE -> {
+                        if (!isRecovering && pendingRetryRunnable == null) {
+                            callback?.onBufferingChanged(false)
+                        }
+                    }
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady &&
+                    isForeground &&
+                    !isUserPaused &&
+                    currentUrl.isNotBlank() &&
+                    reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+                ) {
+                    // System/audio-focus transient interruption while app is open: auto-resume shortly
+                    mainHandler.postDelayed({
+                        if (isForeground &&
+                            !isUserPaused &&
+                            currentUrl.isNotBlank() &&
+                            !player.playWhenReady &&
+                            player.playbackState == Player.STATE_READY
+                        ) {
+                            player.playWhenReady = true
+                            player.play()
+                        }
+                    }, 900L)
                 }
             }
 
@@ -215,18 +290,168 @@ class SharedPlayerManager(
                 ) {
                     return
                 }
-                if (currentIsLive && currentUrl.isNotBlank()) {
-                    handleLiveStreamRecovery(error.errorCodeName)
-                } else if (!currentIsLive && fallbackUrls.isNotEmpty()) {
-                    // Catch-up timeshift URLs can also retry .ts <-> .m3u8
-                    val alt = fallbackUrls.removeFirst()
-                    scheduleRetry(streamToken, 300L, alt)
-                } else {
+                if (currentUrl.isBlank()) return
+
+                if (!currentIsLive && player.currentPosition > 1000L) {
+                    lastKnownVodPositionMs = player.currentPosition
+                }
+
+                // Local file corruption cannot be fixed by network reconnect
+                if (currentUrl.startsWith("file://", ignoreCase = true)) {
+                    stopWatchdog()
                     callback?.onBufferingChanged(false)
-                    callback?.onPlaybackError("Yayın oynatılamadı (${error.errorCodeName}).")
+                    callback?.onPlaybackError("Kayıt dosyası oynatılamadı (${error.errorCodeName}).")
+                    return
+                }
+
+                if (isForeground && !isUserPaused) {
+                    triggerAutoRecovery("Yayın kesildi, otomatik bağlanıyor...")
                 }
             }
         })
+
+        registerNetworkRecoveryCallback()
+    }
+
+    private fun registerNetworkRecoveryCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post {
+                        if (!isForeground || isUserPaused || currentUrl.isBlank()) return@post
+                        val needsKick = isRecovering ||
+                            pendingRetryRunnable != null ||
+                            player.playerError != null ||
+                            player.playbackState != Player.STATE_READY ||
+                            !player.isPlaying
+                        if (needsKick) {
+                            autoReconnectAttempt = 0
+                            reconnectImmediately("İnternet geldi, yayın devam ediyor...")
+                        }
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Throwable) {
+            // Safely ignore on restricted TV firmware
+        }
+    }
+
+    private fun startWatchdog() {
+        if (isWatchdogRunning) return
+        isWatchdogRunning = true
+        mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
+    }
+
+    private fun stopWatchdog() {
+        isWatchdogRunning = false
+        mainHandler.removeCallbacks(watchdogRunnable)
+        bufferingTickCount = 0
+        frozenTickCount = 0
+        lastWatchdogPositionMs = -1L
+    }
+
+    /**
+     * 1-second playback health monitor: immediately recovers stuck buffering, silent frame freezes,
+     * unexpected pauses, and dropped connections while the app is open on screen.
+     */
+    private fun runPlaybackHealthCheck() {
+        if (!isForeground || isUserPaused || currentUrl.isBlank()) return
+        if (pendingRetryRunnable != null) return
+
+        val state = player.playbackState
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        if (!currentIsLive && pos > 1000L) {
+            lastKnownVodPositionMs = pos
+        }
+
+        when (state) {
+            Player.STATE_BUFFERING -> {
+                frozenTickCount = 0
+                bufferingTickCount++
+                val threshold = when {
+                    !hasPlayedSinceLoad -> INITIAL_BUFFER_STALL_SECONDS
+                    currentIsLive -> LIVE_BUFFER_STALL_SECONDS
+                    else -> VOD_BUFFER_STALL_SECONDS
+                }
+                if (bufferingTickCount >= threshold) {
+                    triggerAutoRecovery("Yayın dondu, otomatik yeniden bağlanıyor...")
+                }
+            }
+
+            Player.STATE_READY -> {
+                bufferingTickCount = 0
+                if (!player.playWhenReady) {
+                    // User did NOT pause — resume automatically
+                    player.playWhenReady = true
+                    player.play()
+                    return
+                }
+                if (lastWatchdogPositionMs >= 0L && abs(pos - lastWatchdogPositionMs) < 50L) {
+                    frozenTickCount++
+                    if (frozenTickCount >= READY_FREEZE_SECONDS) {
+                        triggerAutoRecovery("Görüntü dondu, otomatik devam ediliyor...")
+                    }
+                } else {
+                    frozenTickCount = 0
+                    lastWatchdogPositionMs = pos
+                    if (isRecovering) {
+                        isRecovering = false
+                        autoReconnectAttempt = 0
+                    }
+                }
+            }
+
+            Player.STATE_IDLE -> {
+                triggerAutoRecovery("Bağlantı koptu, otomatik bağlanıyor...")
+            }
+
+            Player.STATE_ENDED -> {
+                if (currentIsLive) {
+                    triggerAutoRecovery("Canlı yayın koptu, otomatik bağlanıyor...")
+                }
+            }
+        }
+    }
+
+    /**
+     * Called when MainActivity returns to foreground. Immediately resumes whatever was playing on screen.
+     */
+    fun onAppForeground() {
+        isForeground = true
+        if (currentUrl.isBlank() || isUserPaused) return
+        startWatchdog()
+        if (currentIsLive) {
+            // Re-sync live stream immediately so screen never stays frozen on stale buffered frame
+            autoReconnectAttempt = 0
+            reconnectImmediately("Canlı yayın devam ediyor...")
+        } else {
+            if (player.playbackState == Player.STATE_READY && player.playerError == null) {
+                player.playWhenReady = true
+                player.play()
+            } else {
+                autoReconnectAttempt = 0
+                reconnectImmediately("Yayın kaldığı yerden devam ediyor...")
+            }
+        }
+    }
+
+    /**
+     * Called when MainActivity goes to background. Saves VOD position & pauses cleanly without losing currentUrl.
+     */
+    fun onAppBackground() {
+        isForeground = false
+        stopWatchdog()
+        cancelPendingRetry()
+        if (!currentIsLive && player.currentPosition > 1000L) {
+            lastKnownVodPositionMs = player.currentPosition
+        }
+        player.pause()
     }
 
     fun isLowBandwidthEnabled(): Boolean = isLowBandwidthMode
@@ -291,12 +516,11 @@ class SharedPlayerManager(
             lowBandwidthUltraStepDown = true
             applyTrackSelectorParameters()
             callback?.onLowBandwidthStepDown("Düşük internet modu: Kalite otomatik düşürüldü (SD).")
-            // If currently on fixed .ts, switch to adaptive .m3u8 variant if available
             val clean = currentUrl.substringBefore('?')
             if (clean.endsWith(".ts", ignoreCase = true) && fallbackUrls.any { it.contains(".m3u8", true) }) {
                 val hlsUrl = fallbackUrls.first { it.contains(".m3u8", true) }
                 fallbackUrls.remove(hlsUrl)
-                scheduleRetry(streamToken, 250L, hlsUrl)
+                scheduleRetry(streamToken, 250L, hlsUrl, 0L)
             }
         }
     }
@@ -322,6 +546,7 @@ class SharedPlayerManager(
         startPositionMs: Long = 0L
     ) {
         if (url.isBlank()) return
+        isUserPaused = false
         if (!forceRestart &&
             startPositionMs <= 0L &&
             url == currentUrl &&
@@ -330,6 +555,8 @@ class SharedPlayerManager(
             player.playerError == null
         ) {
             player.playWhenReady = true
+            player.play()
+            startWatchdog()
             lastReportedFormatKey = ""
             notifyVideoFormatIfAvailable()
             return
@@ -339,11 +566,16 @@ class SharedPlayerManager(
         currentUrl = url
         currentIsLive = isLive
         hasPlayedSinceLoad = false
+        isRecovering = false
         lowBandwidthUltraStepDown = false
         recentRebufferTimestamps.clear()
         applyTrackSelectorParameters()
         lastReportedFormatKey = ""
-        transientRetryCount = 0
+        autoReconnectAttempt = 0
+        bufferingTickCount = 0
+        frozenTickCount = 0
+        lastWatchdogPositionMs = -1L
+        lastKnownVodPositionMs = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
 
         // When Low-Bandwidth Mode is ON and we have a live .ts URL, try adaptive .m3u8 first with .ts fallback
         val effectiveUrl = if (isLowBandwidthMode && isLive && url.substringBefore('?').endsWith(".ts", true)) {
@@ -359,28 +591,37 @@ class SharedPlayerManager(
         }
 
         abortPreviousStreamSockets()
-        loadIntoReusedPlayer(effectiveUrl, if (isLive) 0L else startPositionMs.coerceAtLeast(0L))
+        loadIntoReusedPlayer(effectiveUrl, lastKnownVodPositionMs)
+        if (isForeground) {
+            startWatchdog()
+        }
     }
 
     fun retryCurrent() {
         if (currentUrl.isNotBlank()) {
-            cancelPendingRetry()
-            streamToken++
-            hasPlayedSinceLoad = false
-            lastReportedFormatKey = ""
-            transientRetryCount = 0
-            rebuildFallbackQueue(currentUrl, currentIsLive)
-            abortPreviousStreamSockets()
-            loadIntoReusedPlayer(currentUrl)
+            isUserPaused = false
+            autoReconnectAttempt = 0
+            reconnectImmediately("Yeniden bağlanıyor...")
         }
     }
 
     fun togglePlayPause(): Boolean {
         return if (player.isPlaying) {
+            isUserPaused = true
+            cancelPendingRetry()
             player.pause()
             false
         } else {
-            player.play()
+            isUserPaused = false
+            if (currentUrl.isNotBlank() &&
+                (player.playbackState == Player.STATE_IDLE || player.playerError != null)
+            ) {
+                reconnectImmediately("Yayın devam ediyor...")
+            } else {
+                player.playWhenReady = true
+                player.play()
+                if (isForeground && currentUrl.isNotBlank()) startWatchdog()
+            }
             true
         }
     }
@@ -390,6 +631,9 @@ class SharedPlayerManager(
         val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
         val dur = player.duration
         val clamped = if (dur > 0) target.coerceAtMost(dur) else target
+        lastKnownVodPositionMs = clamped
+        lastWatchdogPositionMs = clamped
+        frozenTickCount = 0
         player.seekTo(clamped)
         return clamped
     }
@@ -398,6 +642,9 @@ class SharedPlayerManager(
         if (currentIsLive) return
         val dur = player.duration
         val clamped = if (dur > 0) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        lastKnownVodPositionMs = clamped
+        lastWatchdogPositionMs = clamped
+        frozenTickCount = 0
         player.seekTo(clamped)
     }
 
@@ -406,18 +653,35 @@ class SharedPlayerManager(
     fun durationMs(): Long = player.duration.coerceAtLeast(0L)
 
     fun stopPlayback() {
+        stopWatchdog()
         cancelPendingRetry()
         streamToken++
         currentUrl = ""
+        isUserPaused = false
+        isRecovering = false
         hasPlayedSinceLoad = false
+        lastKnownVodPositionMs = 0L
         lastReportedFormatKey = ""
         fallbackUrls.clear()
-        transientRetryCount = 0
+        autoReconnectAttempt = 0
         abortPreviousStreamSockets()
     }
 
     fun release() {
+        stopWatchdog()
         cancelPendingRetry()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                val cb = networkCallback
+                if (cb != null) {
+                    val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    cm?.unregisterNetworkCallback(cb)
+                }
+            } catch (_: Throwable) {
+                // Ignore
+            }
+            networkCallback = null
+        }
         abortPreviousStreamSockets()
         attachedView?.player = null
         attachedView = null
@@ -484,33 +748,89 @@ class SharedPlayerManager(
         }
     }
 
-    private fun handleLiveStreamRecovery(reason: String) {
-        val tokenAtFailure = streamToken
-
-        if (fallbackUrls.isNotEmpty()) {
-            val alt = fallbackUrls.removeFirst()
-            scheduleRetry(tokenAtFailure, 350L, alt)
-            return
+    private fun reconnectImmediately(reason: String) {
+        if (currentUrl.isBlank()) return
+        cancelPendingRetry()
+        isRecovering = true
+        bufferingTickCount = 0
+        frozenTickCount = 0
+        lastWatchdogPositionMs = -1L
+        val resumePos = if (currentIsLive) {
+            0L
+        } else {
+            val livePos = player.currentPosition.coerceAtLeast(0L)
+            if (livePos > 1000L) livePos else lastKnownVodPositionMs
         }
-
-        if (transientRetryCount < MAX_TRANSIENT_RETRIES) {
-            transientRetryCount++
-            val delayMs = 450L * transientRetryCount
-            scheduleRetry(tokenAtFailure, delayMs, currentUrl)
-            return
+        rebuildFallbackQueue(currentUrl, currentIsLive)
+        callback?.onAutoRecovering(1, reason)
+        abortPreviousStreamSockets()
+        loadIntoReusedPlayer(currentUrl, resumePos)
+        if (isForeground) {
+            startWatchdog()
         }
-
-        callback?.onBufferingChanged(false)
-        callback?.onPlaybackError("Yayın oynatılamadı ($reason).")
     }
 
-    private fun scheduleRetry(expectedToken: Long, delayMs: Long, targetUrl: String) {
+    /**
+     * Continuous automatic recovery for BOTH Live TV and Movies/Series:
+     * cycles primary + fallback URLs (.ts <-> .m3u8) with fast initial retry (250ms) and gentle
+     * capped backoff (max 3000ms), preserving exact VOD position so playback always resumes automatically.
+     */
+    private fun triggerAutoRecovery(reason: String) {
+        if (!isForeground || isUserPaused || currentUrl.isBlank()) return
+        val tokenAtFailure = streamToken
+        isRecovering = true
+        bufferingTickCount = 0
+        frozenTickCount = 0
+        lastWatchdogPositionMs = -1L
+        autoReconnectAttempt++
+
+        val resumePos = if (currentIsLive) {
+            0L
+        } else {
+            val livePos = player.currentPosition.coerceAtLeast(0L)
+            if (livePos > 1000L) {
+                lastKnownVodPositionMs = livePos
+                livePos
+            } else {
+                lastKnownVodPositionMs
+            }
+        }
+
+        val targetUrl = if (fallbackUrls.isNotEmpty()) {
+            fallbackUrls.removeFirst()
+        } else {
+            rebuildFallbackQueue(currentUrl, currentIsLive)
+            currentUrl
+        }
+
+        val delayMs = when (autoReconnectAttempt) {
+            1 -> 250L
+            2 -> 600L
+            3 -> 1200L
+            4 -> 2000L
+            else -> 3000L
+        }
+
+        callback?.onAutoRecovering(autoReconnectAttempt, reason)
+        scheduleRetry(tokenAtFailure, delayMs, targetUrl, resumePos)
+    }
+
+    private fun scheduleRetry(
+        expectedToken: Long,
+        delayMs: Long,
+        targetUrl: String,
+        resumePositionMs: Long
+    ) {
         cancelPendingRetry()
         callback?.onBufferingChanged(true)
         val runnable = Runnable {
-            if (streamToken != expectedToken || currentUrl.isBlank()) return@Runnable
+            pendingRetryRunnable = null
+            if (streamToken != expectedToken || currentUrl.isBlank() || !isForeground || isUserPaused) {
+                return@Runnable
+            }
             abortPreviousStreamSockets()
-            loadIntoReusedPlayer(targetUrl)
+            loadIntoReusedPlayer(targetUrl, resumePositionMs)
+            startWatchdog()
         }
         pendingRetryRunnable = runnable
         mainHandler.postDelayed(runnable, delayMs)
@@ -530,6 +850,9 @@ class SharedPlayerManager(
 
     private fun loadIntoReusedPlayer(url: String, startPositionMs: Long = 0L) {
         lastLoadStartMs = SystemClock.elapsedRealtime()
+        bufferingTickCount = 0
+        frozenTickCount = 0
+        lastWatchdogPositionMs = -1L
         callback?.onBufferingChanged(true)
         val mediaSource = buildMediaSource(url, streamToken)
         if (!currentIsLive && startPositionMs > 0L) {
@@ -575,6 +898,10 @@ class SharedPlayerManager(
     }
 
     companion object {
-        private const val MAX_TRANSIENT_RETRIES = 2
+        private const val WATCHDOG_INTERVAL_MS = 1000L
+        private const val INITIAL_BUFFER_STALL_SECONDS = 7
+        private const val LIVE_BUFFER_STALL_SECONDS = 4
+        private const val VOD_BUFFER_STALL_SECONDS = 6
+        private const val READY_FREEZE_SECONDS = 3
     }
 }
