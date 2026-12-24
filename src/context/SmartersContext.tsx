@@ -217,8 +217,9 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
     return () => unsub();
   }, []);
 
-  // Subscribe directly to THIS device's MAC record in real time (zero Google login needed on the player!)
+  // Subscribe directly to THIS device's MAC record in real time (skip while on admin MAC Panel for faster boot)
   useEffect(() => {
+    if (screen === 'mac_panel') return;
     setMacDeviceLoaded(false);
     const unsubDevice = subscribeToMacDevice(
       deviceIdentity.macId,
@@ -231,7 +232,7 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
       }
     );
     return () => unsubDevice();
-  }, [deviceIdentity.macId]);
+  }, [deviceIdentity.macId, screen]);
 
   const macSnapshotReady = macDeviceLoaded;
   const macExpiresAt = macDevice?.expiresAt ?? null;

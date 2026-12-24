@@ -1,10 +1,10 @@
 {
-  "versionCode": 23,
-  "versionName": "2.9.0",
+  "versionCode": 24,
+  "versionName": "2.10.0",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
   "apkUrls": {
     "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
     "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
   },
-  "releaseNotes": "Canlı yayın, film ve dizilerde otomatik donma/kesinti algılama eklendi. Yayın donduğunda, koptuğunda veya internet gelip gittiğinde kaldığı yerden anında otomatik devam eder."
+  "releaseNotes": "Birden fazla film/kanal izledikten sonra kanalların açılmama sorunu (otomatik oturum yenileme ve bağlantı havuzu ile) giderildi. Film ve dizilerde kaldığı yerden devam ederken 'Yayın dondu' döngüsü düzeltildi. Canlı yayın, film ve diziler için ön bellek genişletilerek çok daha akıcı oynatma sağlandı."
 }

@@ -96,6 +96,14 @@ class MainActivity : AppCompatActivity() {
         setupTopNav()
         setupFullscreenControls()
         setupMacExpiredOverlay()
+        app.playerManager.setSessionRefreshHook {
+            val profile = activeProfile
+            if (profile != null && profile.type == "xtream") {
+                lifecycleScope.launch {
+                    app.repository.pingXtreamSession(profile)
+                }
+            }
+        }
         if (!checkCachedMacExpiry()) {
             loadInitialProfile()
             runSilentOtaCheck()

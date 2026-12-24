@@ -48,17 +48,18 @@ class GncrTvApp : Application() {
             .retryOnConnectionFailure(true)
             .build()
 
-        // Dedicated IPTV streaming OkHttpClient (isolated from API/EPG/MAC + zero idle pooling)
+        // Dedicated IPTV streaming OkHttpClient (isolated from API/EPG/MAC with clean keep-alive pool for fast HLS & VOD seeking)
         val playerDispatcher = Dispatcher().apply {
             maxRequests = 32
             maxRequestsPerHost = 16
         }
         playerOkHttpClient = OkHttpClient.Builder()
             .dispatcher(playerDispatcher)
-            .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(5, 45, TimeUnit.SECONDS))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)

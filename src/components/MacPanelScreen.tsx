@@ -23,7 +23,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {useSmarters} from '../context/SmartersContext';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {
@@ -149,16 +149,42 @@ export function MacPanelScreen() {
     setFeedback({type, text});
   };
 
+  const selectedMacIdRef = useRef(selectedMacId);
+  selectedMacIdRef.current = selectedMacId;
+
   useEffect(() => {
     if (!authReady || !firebaseUser || !firebaseUser.emailVerified) {
       setDevices([]);
       return;
     }
+
+    const cacheKey = `gncrtv_mac_panel_devices_${firebaseUser.uid}`;
+    try {
+      const cachedRaw = localStorage.getItem(cacheKey);
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw) as MacDeviceRecord[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setDevices(parsed);
+          if (!parsed.some((d) => d.macId === selectedMacIdRef.current)) {
+            const own = parsed.find((d) => d.macId === deviceIdentity.macId);
+            setSelectedMacId(own ? own.macId : parsed[0].macId);
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+
     const unsub = subscribeToOwnerMacDevices(
       firebaseUser.uid,
       (list) => {
         setDevices(list);
-        if (list.length > 0 && !list.some((d) => d.macId === selectedMacId)) {
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(list));
+        } catch {
+          // Ignore quota errors
+        }
+        if (list.length > 0 && !list.some((d) => d.macId === selectedMacIdRef.current)) {
           const own = list.find((d) => d.macId === deviceIdentity.macId);
           setSelectedMacId(own ? own.macId : list[0].macId);
         }
@@ -166,7 +192,7 @@ export function MacPanelScreen() {
       (err) => showNotice('err', `MAC cihazları alınamadı: ${err.message}`)
     );
     return () => unsub();
-  }, [authReady, firebaseUser, deviceIdentity.macId, selectedMacId]);
+  }, [authReady, firebaseUser, deviceIdentity.macId]);
 
   useEffect(() => {
     if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !selectedMacId) {

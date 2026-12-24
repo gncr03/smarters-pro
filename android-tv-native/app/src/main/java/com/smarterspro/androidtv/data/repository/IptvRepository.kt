@@ -46,6 +46,19 @@ class IptvRepository(
         db.profileDao().getActive()
     }
 
+    /**
+     * Lightweight silent Xtream session ping (refreshes IP/session authorization on strict IPTV panels
+     * so channels continue opening without requiring the user to manually reload from Accounts).
+     */
+    suspend fun pingXtreamSession(profile: ProfileEntity): Boolean = withContext(Dispatchers.IO) {
+        if (profile.type != "xtream") return@withContext false
+        try {
+            api.authenticateXtream(profile)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun loginXtreamAndSyncCategories(
         name: String,
         serverUrl: String,

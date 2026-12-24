@@ -347,12 +347,21 @@ export function HlsVideoPlayer({
     let mediaRecoveryAttempts = 0;
     let networkRecoveryAttempts = 0;
     let lastCheckedTime = -1;
+    let lastBufferedEnd = -1;
+    let seekGraceUntilMs = 0;
     let stalledMs = 0;
     let watchdogRecoveries = 0;
 
     // Unified fast anti-freeze watchdog: bridges dropped-packet buffer holes & recovers silent stalls automatically
     const watchdogTimer = window.setInterval(() => {
       if (cancelled || userPausedRef.current) {
+        stalledMs = 0;
+        lastCheckedTime = video.currentTime;
+        return;
+      }
+
+      // Give VOD resume/timeline seeks time to fetch remote keyframe ranges without false "frozen" resets
+      if (!isLive && (video.seeking || Date.now() < seekGraceUntilMs)) {
         stalledMs = 0;
         lastCheckedTime = video.currentTime;
         return;
@@ -387,9 +396,9 @@ export function HlsVideoPlayer({
       // 1. Keep a generous live buffer cushion without runaway memory drift on MPEG-TS
       if (engine === 'mpegts' && isLive && buffered.length > 0) {
         const bufEnd = buffered.end(buffered.length - 1);
-        if (bufEnd - ct > 30) {
+        if (bufEnd - ct > 34) {
           try {
-            video.currentTime = Math.max(ct, bufEnd - 6);
+            video.currentTime = Math.max(ct, bufEnd - 7);
           } catch {
             // Ignore seek failure
           }
@@ -403,7 +412,20 @@ export function HlsVideoPlayer({
       if (ct > lastCheckedTime + 0.05) {
         lastCheckedTime = ct;
         stalledMs = 0;
+        if (buffered.length > 0) {
+          lastBufferedEnd = buffered.end(buffered.length - 1);
+        }
         return;
+      }
+
+      // 2b. Never falsely kill VOD movies/series while the browser is actively downloading new buffer data
+      if (!isLive && buffered.length > 0) {
+        const currentBufEnd = buffered.end(buffered.length - 1);
+        if (currentBufEnd > lastBufferedEnd + 0.35) {
+          lastBufferedEnd = currentBufEnd;
+          stalledMs = 0;
+          return;
+        }
       }
 
       stalledMs += 800;
@@ -455,8 +477,8 @@ export function HlsVideoPlayer({
         }
       }
 
-      // 5. Hard stall recovery (5.6s frozen on MPEG-TS, 7.2s on HLS/native)
-      const hardThreshold = engine === 'mpegts' ? 5600 : 7200;
+      // 5. Hard stall recovery (6.4s on live MPEG-TS, 8s on live HLS/native, 15s on VOD movies/series)
+      const hardThreshold = !isLive ? 15000 : engine === 'mpegts' ? 6400 : 8000;
       if (stalledMs >= hardThreshold) {
         stalledMs = 0;
         setStatusNotice('Yayın dondu, otomatik devam ediliyor...');
@@ -581,9 +603,9 @@ export function HlsVideoPlayer({
         },
         {
           enableWorker: false,
-          // Smooth 192 KB stash buffer absorbs IPTV network jitter without noticeable zap delay
+          // Smooth 256 KB stash buffer absorbs live IPTV & sports network jitter smoothly
           enableStashBuffer: true,
-          stashInitialSize: 192 * 1024,
+          stashInitialSize: 256 * 1024,
           liveBufferLatencyChasing: false,
           lazyLoad: false,
           autoCleanupSourceBuffer: true,
@@ -671,11 +693,11 @@ export function HlsVideoPlayer({
         abrEwmaDefaultEstimate: 5000000,
         startFragPrefetch: true,
         initialLiveManifestSize: 1,
-        liveSyncDurationCount: 3,
-        liveMaxLatencyDurationCount: 10,
-        maxBufferLength: isLive ? 24 : 45,
-        maxMaxBufferLength: isLive ? 48 : 90,
-        backBufferLength: isLive ? 15 : 30,
+        liveSyncDurationCount: 4,
+        liveMaxLatencyDurationCount: 12,
+        maxBufferLength: isLive ? 30 : 60,
+        maxMaxBufferLength: isLive ? 60 : 120,
+        backBufferLength: isLive ? 20 : 35,
         maxBufferHole: 1.5,
         maxStarvationDelay: 4.0,
         highBufferWatchdogPeriod: 2,
@@ -700,6 +722,7 @@ export function HlsVideoPlayer({
         if (cancelled) return;
         const seekTarget = resumeOffsetRef.current || initialTimeSec;
         if (seekTarget > 0 && !isLive) {
+          seekGraceUntilMs = Date.now() + 12000;
           video.currentTime = seekTarget;
         }
         tryPlay();
@@ -780,7 +803,14 @@ export function HlsVideoPlayer({
       const seekTarget = resumeOffsetRef.current || initialTimeSec;
       if (seekTarget > 0 && !isLive && activeStage !== 'remux' && activeStage !== 'transcode') {
         try {
-          video.currentTime = seekTarget;
+          const safeTarget =
+            Number.isFinite(video.duration) && video.duration > 10
+              ? Math.min(seekTarget, video.duration - 5)
+              : seekTarget;
+          if (safeTarget > 1) {
+            seekGraceUntilMs = Date.now() + 12000;
+            video.currentTime = safeTarget;
+          }
         } catch {
           // Ignore seek before ready
         }
@@ -791,6 +821,18 @@ export function HlsVideoPlayer({
     const onError = () => {
       if (cancelled) return;
       window.clearInterval(startupPollTimer);
+
+      // If resuming a VOD movie failed before starting (e.g. server rejected byte-range seek), open cleanly from 00:00
+      if (!isLive && !hasStartedRef.current && resumeOffsetRef.current > 0) {
+        const currentCount =
+          nativeRetryRef.current.url === streamUrl ? nativeRetryRef.current.count : 0;
+        if (currentCount === 0) {
+          nativeRetryRef.current = {url: streamUrl, count: 1};
+          resumeOffsetRef.current = 0;
+          scheduleReconnect(400);
+          return;
+        }
+      }
 
       // Mid-stream drop recovery for Movies and Radio: seamlessly resume instead of showing error screen
       if (hasStartedRef.current) {

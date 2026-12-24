@@ -1,26 +1,61 @@
 import {AlertTriangle, RefreshCw, RotateCw} from 'lucide-react';
-import {useCallback, useRef, useState} from 'react';
-import {
-  AccountInfoScreen,
-  SettingsScreen,
-} from './components/AccountSettingsScreens';
-import {CatchUpScreen} from './components/CatchUpScreen';
-import {DashboardScreen} from './components/DashboardScreen';
-import {EpgScreen} from './components/EpgScreen';
+import {lazy, Suspense, useCallback, useRef, useState} from 'react';
 import {ErrorBoundary} from './components/ErrorBoundary';
-import {CinemaOverlayPlayer} from './components/HlsVideoPlayer';
-import {LiveTvScreen} from './components/LiveTvScreen';
-import {LoginScreen} from './components/LoginScreen';
 import {MacPanelScreen} from './components/MacPanelScreen';
-import {MoviesScreen} from './components/MoviesScreen';
-import {MultiScreenView} from './components/MultiScreenView';
-import {OtaUpdateModal} from './components/OtaUpdateModal';
-import {SeriesScreen} from './components/SeriesScreen';
-import {SplashIntro} from './components/SplashIntro';
-import {TopBar} from './components/TopBar';
 import {SmartersProvider, useSmarters} from './context/SmartersContext';
 import {useTvRemoteNavigation} from './hooks/useTvRemoteNavigation';
 import {formatExpiryDateTime} from './services/macService';
+
+const AccountInfoScreen = lazy(() =>
+  import('./components/AccountSettingsScreens').then((m) => ({default: m.AccountInfoScreen}))
+);
+const SettingsScreen = lazy(() =>
+  import('./components/AccountSettingsScreens').then((m) => ({default: m.SettingsScreen}))
+);
+const CatchUpScreen = lazy(() =>
+  import('./components/CatchUpScreen').then((m) => ({default: m.CatchUpScreen}))
+);
+const DashboardScreen = lazy(() =>
+  import('./components/DashboardScreen').then((m) => ({default: m.DashboardScreen}))
+);
+const EpgScreen = lazy(() =>
+  import('./components/EpgScreen').then((m) => ({default: m.EpgScreen}))
+);
+const CinemaOverlayPlayer = lazy(() =>
+  import('./components/HlsVideoPlayer').then((m) => ({default: m.CinemaOverlayPlayer}))
+);
+const LiveTvScreen = lazy(() =>
+  import('./components/LiveTvScreen').then((m) => ({default: m.LiveTvScreen}))
+);
+const LoginScreen = lazy(() =>
+  import('./components/LoginScreen').then((m) => ({default: m.LoginScreen}))
+);
+const MoviesScreen = lazy(() =>
+  import('./components/MoviesScreen').then((m) => ({default: m.MoviesScreen}))
+);
+const MultiScreenView = lazy(() =>
+  import('./components/MultiScreenView').then((m) => ({default: m.MultiScreenView}))
+);
+const OtaUpdateModal = lazy(() =>
+  import('./components/OtaUpdateModal').then((m) => ({default: m.OtaUpdateModal}))
+);
+const SeriesScreen = lazy(() =>
+  import('./components/SeriesScreen').then((m) => ({default: m.SeriesScreen}))
+);
+const SplashIntro = lazy(() =>
+  import('./components/SplashIntro').then((m) => ({default: m.SplashIntro}))
+);
+const TopBar = lazy(() =>
+  import('./components/TopBar').then((m) => ({default: m.TopBar}))
+);
+
+function ScreenFallback() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center bg-black">
+      <div className="w-8 h-8 rounded-full border-2 border-[#D4B47C]/25 border-t-[#D4B47C] animate-spin" />
+    </div>
+  );
+}
 
 function SmartersShell() {
   const {
@@ -93,10 +128,14 @@ function SmartersShell() {
 
   return (
     <div className="min-h-screen flex flex-col bg-black text-slate-100">
-      {showSplash && <SplashIntro onComplete={() => setShowSplash(false)} />}
+      {showSplash && (
+        <Suspense fallback={null}>
+          <SplashIntro onComplete={() => setShowSplash(false)} />
+        </Suspense>
+      )}
 
       {/* Portrait-only compact prompt on phones so Android TV / landscape screens stay untouched */}
-      {!dismissPortraitBanner && (
+      {!dismissPortraitBanner && screen !== 'mac_panel' && (
         <div className="hidden max-sm:portrait:flex items-center justify-between gap-3 px-4 py-2 bg-[#006B7D] text-white text-xs shrink-0 z-30">
           <span className="flex items-center gap-2 font-medium">
             <RotateCw className="w-4 h-4 shrink-0" />
@@ -112,31 +151,39 @@ function SmartersShell() {
         </div>
       )}
 
-      {!isCustomHeaderScreen && <TopBar />}
+      {!isCustomHeaderScreen && (
+        <Suspense fallback={null}>
+          <TopBar />
+        </Suspense>
+      )}
 
       <div className="flex-1 min-h-0 bg-black">
         {screen === 'mac_panel' ? (
           <MacPanelScreen />
-        ) : !activeProfile || screen === 'login' ? (
-          <LoginScreen />
-        ) : screen === 'dashboard' ? (
-          <DashboardScreen />
-        ) : screen === 'live' ? (
-          <LiveTvScreen />
-        ) : screen === 'movies' ? (
-          <MoviesScreen />
-        ) : screen === 'series' ? (
-          <SeriesScreen />
-        ) : screen === 'epg' ? (
-          <EpgScreen />
-        ) : screen === 'multiscreen' ? (
-          <MultiScreenView />
-        ) : screen === 'catchup' ? (
-          <CatchUpScreen />
-        ) : screen === 'account' ? (
-          <AccountInfoScreen />
         ) : (
-          <SettingsScreen />
+          <Suspense fallback={<ScreenFallback />}>
+            {!activeProfile || screen === 'login' ? (
+              <LoginScreen />
+            ) : screen === 'dashboard' ? (
+              <DashboardScreen />
+            ) : screen === 'live' ? (
+              <LiveTvScreen />
+            ) : screen === 'movies' ? (
+              <MoviesScreen />
+            ) : screen === 'series' ? (
+              <SeriesScreen />
+            ) : screen === 'epg' ? (
+              <EpgScreen />
+            ) : screen === 'multiscreen' ? (
+              <MultiScreenView />
+            ) : screen === 'catchup' ? (
+              <CatchUpScreen />
+            ) : screen === 'account' ? (
+              <AccountInfoScreen />
+            ) : (
+              <SettingsScreen />
+            )}
+          </Suspense>
         )}
       </div>
 
@@ -184,7 +231,9 @@ function SmartersShell() {
       )}
 
       {activePlayer && !(macExpired && screen !== 'mac_panel') && (
-        <CinemaOverlayPlayer media={activePlayer} onClose={closePlayer} />
+        <Suspense fallback={null}>
+          <CinemaOverlayPlayer media={activePlayer} onClose={closePlayer} />
+        </Suspense>
       )}
 
       {exitToastVisible && (
@@ -193,10 +242,11 @@ function SmartersShell() {
         </div>
       )}
 
-      <OtaUpdateModal
-        enabled={screen !== 'mac_panel'}
-        readyToDisplay={!showSplash}
-      />
+      {screen !== 'mac_panel' && (
+        <Suspense fallback={null}>
+          <OtaUpdateModal enabled readyToDisplay={!showSplash} />
+        </Suspense>
+      )}
     </div>
   );
 }
