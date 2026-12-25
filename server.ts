@@ -1,6 +1,8 @@
 import {spawn} from 'node:child_process';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import {Readable} from 'node:stream';
@@ -14,6 +16,10 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+// Keep-alive HTTP/HTTPS agents without Node fetch/undici hidden sec-fetch-mode headers
+const httpAgent = new http.Agent({keepAlive: true, maxSockets: 64, keepAliveMsecs: 15000});
+const httpsAgent = new https.Agent({keepAlive: true, maxSockets: 64, keepAliveMsecs: 15000});
+
 // Cache validated hostnames for 5 minutes to keep Live TV segment zapping instant
 const dnsValidationCache = new Map<string, {valid: boolean; expiresAt: number}>();
 const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -21,11 +27,12 @@ const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
 // Remember which User-Agent each IPTV panel accepts so anti-bot WAF / HTTP 403 blocks are avoided
 const originUserAgentCache = new Map<string, string>();
 const XTREAM_USER_AGENTS = [
+  'IPTVSmartersPro/4.0 (Android TV)',
+  'okhttp/4.12.0',
   'IPTVSmartersPlayer',
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'VLC/3.0.20 LibVLC/3.0.20',
   'Dalvik/2.1.0 (Linux; U; Android 11; Shield Android TV Build/RQ1A.210105.003)',
-  'IPTVSmartersPro/4.0',
+  'VLC/3.0.20 LibVLC/3.0.20',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 ];
 
 // Track active upstream connections per channelKey so switching channels instantly frees 1-connection IPTV slots
@@ -175,75 +182,231 @@ async function validateExternalUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-async function fetchWithSafeRedirects(
+interface RawHttpResult {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  stream: http.IncomingMessage;
+  finalUrl: string;
+  cancel: () => void;
+}
+
+function getHeaderString(headers: http.IncomingHttpHeaders, key: string): string {
+  const val = headers[key.toLowerCase()];
+  if (Array.isArray(val)) return val[0] || '';
+  return val || '';
+}
+
+function buildUaHeaders(
+  ua: string,
+  extra: Record<string, string> = {},
+  isApi = false
+): Record<string, string> {
+  const isBrowserUa = ua.startsWith('Mozilla/');
+  const base: Record<string, string> = isBrowserUa
+    ? {
+        'User-Agent': ua,
+        Accept: isApi
+          ? 'application/json, text/plain, */*'
+          : '*/*',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Sec-Ch-Ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        'Sec-Ch-Ua-Mobile': '?0',
+        'Sec-Ch-Ua-Platform': '"Windows"',
+        'Sec-Fetch-Dest': isApi ? 'empty' : 'video',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'cross-site',
+        Connection: 'keep-alive',
+      }
+    : {
+        // Exact clean headers sent by Android OkHttp / IPTV players (NO sec-fetch-mode!)
+        'User-Agent': ua,
+        Accept: isApi ? 'application/json, text/plain, */*' : '*/*',
+        ...(isApi ? {'Accept-Encoding': 'gzip, deflate'} : {}),
+        Connection: 'keep-alive',
+      };
+
+  return {
+    ...base,
+    ...extra,
+    'User-Agent': ua,
+  };
+}
+
+function mergeCookies(cookieMap: Map<string, string>, setCookieHeader?: string[] | string): void {
+  if (!setCookieHeader) return;
+  const list = Array.isArray(setCookieHeader) ? setCookieHeader : [setCookieHeader];
+  for (const raw of list) {
+    const firstPart = raw.split(';')[0];
+    const eqIdx = firstPart.indexOf('=');
+    if (eqIdx > 0) {
+      const k = firstPart.slice(0, eqIdx).trim();
+      const v = firstPart.slice(eqIdx + 1).trim();
+      if (k) cookieMap.set(k, v);
+    }
+  }
+}
+
+function formatCookieHeader(cookieMap: Map<string, string>): string | undefined {
+  if (cookieMap.size === 0) return undefined;
+  return Array.from(cookieMap.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+function nodeHttpSingleRequest(
+  target: URL,
+  method: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    if (externalSignal?.aborted) {
+      reject(new Error('Client disconnected.'));
+      return;
+    }
+
+    const isHttps = target.protocol === 'https:';
+    const mod = isHttps ? https : http;
+    let settled = false;
+
+    const req = mod.request(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port || (isHttps ? 443 : 80),
+        path: `${target.pathname}${target.search}`,
+        method,
+        headers,
+        agent: isHttps ? httpsAgent : httpAgent,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          resolve(res);
+        }
+      }
+    );
+
+    const onTimeout = () => {
+      if (!settled) {
+        settled = true;
+        req.destroy(new Error('Sunucu yanıt zaman aşımına uğradı.'));
+      }
+    };
+
+    const onExternalAbort = () => {
+      if (!settled) {
+        settled = true;
+        req.destroy(new Error('Client disconnected.'));
+      }
+    };
+
+    const cleanup = () => {
+      req.removeListener('timeout', onTimeout);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    req.on('timeout', onTimeout);
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort, {once: true});
+    }
+
+    req.on('error', (err) => {
+      cleanup();
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    req.end();
+  });
+}
+
+async function nodeHttpWithRedirects(
   targetUrl: string,
-  init: RequestInit & {timeoutMs?: number; externalSignal?: AbortSignal} = {},
+  opts: {
+    method?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    externalSignal?: AbortSignal;
+    isApi?: boolean;
+  } = {},
   maxRedirects = 8
-): Promise<{response: Response; finalUrl: string}> {
+): Promise<RawHttpResult> {
   let currentUrl = targetUrl;
-  const timeoutMs = init.timeoutMs ?? 15000;
+  const timeoutMs = opts.timeoutMs ?? 18000;
+  const method = opts.method || 'GET';
+  const cookieMap = new Map<string, string>();
 
   for (let i = 0; i <= maxRedirects; i++) {
     const validated = await validateExternalUrl(currentUrl);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    const onExternalAbort = () => controller.abort();
-    if (init.externalSignal) {
-      if (init.externalSignal.aborted) {
-        clearTimeout(timer);
-        throw new Error('Client disconnected.');
-      }
-      init.externalSignal.addEventListener('abort', onExternalAbort, {once: true});
+    const cachedUa = originUserAgentCache.get(validated.origin);
+    const customHeaders = opts.headers || {};
+    const explicitUaKey = Object.keys(customHeaders).find((k) => k.toLowerCase() === 'user-agent');
+    const chosenUa = explicitUaKey ? customHeaders[explicitUaKey] : cachedUa || XTREAM_USER_AGENTS[0];
+    const reqHeaders = buildUaHeaders(chosenUa, customHeaders, Boolean(opts.isApi));
+    const cookieStr = formatCookieHeader(cookieMap);
+    if (cookieStr && !reqHeaders['Cookie']) {
+      reqHeaders['Cookie'] = cookieStr;
     }
 
-    try {
-      const cachedUa = originUserAgentCache.get(validated.origin);
-      const customHeaders = (init.headers || {}) as Record<string, string>;
-      const hasExplicitUa = Object.keys(customHeaders).some((k) => k.toLowerCase() === 'user-agent');
-      const response = await fetch(validated.toString(), {
-        method: init.method || 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': cachedUa || XTREAM_USER_AGENTS[0],
-          Accept: '*/*',
-          'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
-          Connection: 'keep-alive',
-          ...customHeaders,
-          ...(hasExplicitUa ? {} : {'User-Agent': cachedUa || XTREAM_USER_AGENTS[0]}),
-        },
-      });
+    const res = await nodeHttpSingleRequest(
+      validated,
+      method,
+      reqHeaders,
+      timeoutMs,
+      opts.externalSignal
+    );
 
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (response.body) {
-          response.body.cancel().catch(() => {});
-        }
-        if (!location) {
-          return {response, finalUrl: validated.toString()};
-        }
-        currentUrl = new URL(location, validated).toString();
-        continue;
-      }
+    const status = res.statusCode || 0;
+    mergeCookies(cookieMap, res.headers['set-cookie']);
 
-      return {response, finalUrl: validated.toString()};
-    } finally {
-      clearTimeout(timer);
-      if (init.externalSignal) {
-        init.externalSignal.removeEventListener('abort', onExternalAbort);
+    if (status >= 300 && status < 400) {
+      const location = getHeaderString(res.headers, 'location');
+      res.resume();
+      res.destroy();
+      if (!location) {
+        return {
+          status,
+          headers: res.headers,
+          stream: res,
+          finalUrl: validated.toString(),
+          cancel: () => res.destroy(),
+        };
       }
+      currentUrl = new URL(location, validated).toString();
+      continue;
     }
+
+    return {
+      status,
+      headers: res.headers,
+      stream: res,
+      finalUrl: validated.toString(),
+      cancel: () => res.destroy(),
+    };
   }
 
   throw new Error('Too many redirects.');
 }
 
-async function fetchWithUserAgentFallback(
+async function nodeHttpWithUaFallback(
   targetUrl: string,
-  init: RequestInit & {timeoutMs?: number; externalSignal?: AbortSignal} = {},
+  opts: {
+    method?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    externalSignal?: AbortSignal;
+    isApi?: boolean;
+  } = {},
   maxRedirects = 8
-): Promise<{response: Response; finalUrl: string}> {
+): Promise<RawHttpResult> {
   let originKey = '';
   try {
     const u = new URL(/^https?:\/\//i.test(targetUrl.trim()) ? targetUrl.trim() : `http://${targetUrl.trim()}`);
@@ -257,39 +420,38 @@ async function fetchWithUserAgentFallback(
     ? [cachedUa, ...XTREAM_USER_AGENTS.filter((ua) => ua !== cachedUa)]
     : XTREAM_USER_AGENTS;
 
-  let lastResult: {response: Response; finalUrl: string} | null = null;
-  const baseHeaders = (init.headers || {}) as Record<string, string>;
+  let lastResult: RawHttpResult | null = null;
+  const baseHeaders = opts.headers || {};
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const ua = candidates[idx];
-    const isBrowserUa = ua.startsWith('Mozilla/');
-    const attemptHeaders: Record<string, string> = {
-      ...baseHeaders,
-      'User-Agent': ua,
-      Accept: isBrowserUa ? 'application/json, text/plain, */*' : '*/*',
-    };
-
-    const result = await fetchWithSafeRedirects(
+    const retryHeaders: Record<string, string> =
+      idx > 0
+        ? {...baseHeaders, 'User-Agent': ua, Connection: 'close'}
+        : {...baseHeaders, 'User-Agent': ua};
+    const result = await nodeHttpWithRedirects(
       targetUrl,
-      {...init, headers: attemptHeaders},
+      {
+        ...opts,
+        headers: retryHeaders,
+      },
       maxRedirects
     );
     lastResult = result;
 
-    if (result.response.ok) {
+    if (result.status >= 200 && result.status < 300) {
       if (originKey) {
         originUserAgentCache.set(originKey, ua);
       }
       return result;
     }
 
-    const status = result.response.status;
-    // Retry with alternative User-Agents when WAF/panel rejects the current UA with 403/406/429
-    if ((status === 403 || status === 406 || status === 429) && idx < candidates.length - 1) {
-      if (result.response.body) {
-        result.response.body.cancel().catch(() => {});
-      }
-      if (init.externalSignal?.aborted) {
+    if (
+      (result.status === 403 || result.status === 406 || result.status === 429) &&
+      idx < candidates.length - 1
+    ) {
+      result.cancel();
+      if (opts.externalSignal?.aborted) {
         throw new Error('Client disconnected.');
       }
       continue;
@@ -301,6 +463,48 @@ async function fetchWithUserAgentFallback(
   return lastResult!;
 }
 
+async function readHttpText(result: RawHttpResult, maxBytes = 25 * 1024 * 1024): Promise<string> {
+  const encoding = getHeaderString(result.headers, 'content-encoding').toLowerCase();
+  let source: Readable = result.stream;
+
+  if (encoding.includes('br')) {
+    source = result.stream.pipe(zlib.createBrotliDecompress());
+  } else if (encoding.includes('gzip')) {
+    source = result.stream.pipe(zlib.createGunzip());
+  } else if (encoding.includes('deflate')) {
+    source = result.stream.pipe(zlib.createInflate());
+  }
+
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      result.cancel();
+      reject(err);
+    };
+    if (source !== result.stream) {
+      result.stream.on('error', fail);
+    }
+    source.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        fail(new Error('Yanıt boyutu sınırı aşıldı.'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    source.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    source.on('error', fail);
+  });
+}
+
 async function resolveFinalSafeUrl(
   targetUrl: string,
   maxRedirects = 8,
@@ -309,33 +513,21 @@ async function resolveFinalSafeUrl(
   let currentUrl = targetUrl;
   for (let i = 0; i <= maxRedirects; i++) {
     const validated = await validateExternalUrl(currentUrl);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
-    const onExternalAbort = () => controller.abort();
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        clearTimeout(timer);
-        throw new Error('Client disconnected.');
-      }
-      externalSignal.addEventListener('abort', onExternalAbort, {once: true});
-    }
     try {
-      const response = await fetch(validated.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'IPTVSmartersPro/4.0',
-          Accept: '*/*',
+      const res = await nodeHttpSingleRequest(
+        validated,
+        'GET',
+        buildUaHeaders(originUserAgentCache.get(validated.origin) || XTREAM_USER_AGENTS[0], {
           Range: 'bytes=0-0',
-        },
-      });
-      if (response.body) {
-        response.body.cancel().catch(() => {});
-      }
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) return validated.toString();
+        }),
+        6500,
+        externalSignal
+      );
+      const status = res.statusCode || 0;
+      const location = getHeaderString(res.headers, 'location');
+      res.resume();
+      res.destroy();
+      if (status >= 300 && status < 400 && location) {
         currentUrl = new URL(location, validated).toString();
         continue;
       }
@@ -345,11 +537,6 @@ async function resolveFinalSafeUrl(
         throw new Error('Client disconnected.');
       }
       return validated.toString();
-    } finally {
-      clearTimeout(timer);
-      if (externalSignal) {
-        externalSignal.removeEventListener('abort', onExternalAbort);
-      }
     }
   }
   throw new Error('Too many redirects.');
@@ -452,20 +639,152 @@ async function startServer() {
         }
       }
 
-      const {response} = await fetchWithUserAgentFallback(endpoint.toString(), {timeoutMs: 18000});
-      if (!response.ok) {
-        if (response.body) {
-          response.body.cancel().catch(() => {});
+      let result = await nodeHttpWithUaFallback(endpoint.toString(), {
+        timeoutMs: 18000,
+        isApi: true,
+      });
+
+      // If http:// default port got 403, try https:// counterpart (many panels enforce HTTPS)
+      if (
+        result.status === 403 &&
+        baseValidated.protocol === 'http:' &&
+        (!baseValidated.port || baseValidated.port === '80')
+      ) {
+        try {
+          const httpsEndpoint = new URL(endpoint.toString());
+          httpsEndpoint.protocol = 'https:';
+          httpsEndpoint.port = '';
+          const altResult = await nodeHttpWithUaFallback(httpsEndpoint.toString(), {
+            timeoutMs: 12000,
+            isApi: true,
+          });
+          if (altResult.status >= 200 && altResult.status < 300) {
+            result.cancel();
+            result = altResult;
+          } else {
+            altResult.cancel();
+          }
+        } catch {
+          // Keep original 403 result
         }
+      }
+
+      // Some Xtream panels allow panel_api.php when player_api.php is blocked by WAF rules
+      if (result.status === 403 && (!action || !String(action).trim())) {
+        try {
+          const panelEndpoint = new URL(
+            `${baseValidated.origin}${baseValidated.pathname.replace(/\/+$/, '')}/panel_api.php`
+          );
+          panelEndpoint.searchParams.set('username', username.trim());
+          panelEndpoint.searchParams.set('password', password.trim());
+          const panelResult = await nodeHttpWithUaFallback(panelEndpoint.toString(), {
+            timeoutMs: 10000,
+            isApi: true,
+          });
+          if (panelResult.status >= 200 && panelResult.status < 300) {
+            result.cancel();
+            result = panelResult;
+          } else {
+            panelResult.cancel();
+          }
+        } catch {
+          // Keep original 403 result
+        }
+      }
+
+      if (result.status < 200 || result.status >= 300) {
+        const serverHdr = getHeaderString(result.headers, 'server').trim();
+        const serverHdrLower = serverHdr.toLowerCase();
+        const isCloudflare =
+          serverHdrLower.includes('cloudflare') || Boolean(result.headers['cf-ray']);
+        let rawErrBody = '';
+        try {
+          rawErrBody = await readHttpText(result, 64 * 1024);
+        } catch {
+          result.cancel();
+        }
+        const bodyLower = rawErrBody.toLowerCase();
+        const isEmptyBody = !rawErrBody.trim();
+
+        // Extract safe diagnostic message without ever echoing URLs, query params, username, or password
+        let serverDetail = '';
+        if (!isEmptyBody) {
+          const trimmedBody = rawErrBody.trim();
+          if (trimmedBody.startsWith('{')) {
+            try {
+              const errJson = JSON.parse(trimmedBody) as {
+                error?: unknown;
+                message?: unknown;
+                msg?: unknown;
+                user_info?: {auth?: number; status?: string; message?: string};
+              };
+              const candidate =
+                (typeof errJson.error === 'string' && errJson.error) ||
+                (typeof errJson.message === 'string' && errJson.message) ||
+                (typeof errJson.msg === 'string' && errJson.msg) ||
+                (typeof errJson.user_info?.message === 'string' && errJson.user_info.message) ||
+                (errJson.user_info?.status ? `Hesap durumu: ${errJson.user_info.status}` : '') ||
+                (errJson.user_info?.auth === 0 ? 'Kullanıcı adı veya şifre doğrulanamadı.' : '');
+              serverDetail = candidate;
+            } catch {
+              serverDetail = '';
+            }
+          }
+          if (!serverDetail) {
+            serverDetail = trimmedBody
+              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/https?:\/\/\S+/gi, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
+          }
+          // Scrub credentials if the upstream echoed them back
+          const uTrim = username.trim();
+          const pTrim = password.trim();
+          if (uTrim.length >= 2) {
+            serverDetail = serverDetail.split(uTrim).join('***');
+          }
+          if (pTrim.length >= 2) {
+            serverDetail = serverDetail.split(pTrim).join('***');
+          }
+          if (serverDetail.length > 140) {
+            serverDetail = `${serverDetail.slice(0, 140).trim()}...`;
+          }
+        }
+
+        const isGeoOrIpBlock =
+          result.status === 403 &&
+          (isCloudflare ||
+            isEmptyBody ||
+            /cloudflare|just a moment|attention required|vpn|proxy|country|geo|datacenter|hosting|not allowed|blocked|banned|whitelist|isp/i.test(
+              bodyLower
+            ));
+
+        const tag = serverHdr ? ` · ${serverHdr}` : '';
+        const detailSuffix = serverDetail ? ` — Sunucu yanıtı: "${serverDetail}"` : '';
+
         const errMsg =
-          response.status === 403
-            ? 'Sunucu erişimi reddetti (HTTP 403). Bilgilerinizi kontrol edin veya IPTV sunucusu bulut/web erişimini engelliyor olabilir.'
-            : `Sunucu yanıt hatası: HTTP ${response.status}`;
-        res.status(response.status).json({error: errMsg, upstreamStatus: response.status});
+          result.status === 403
+            ? isCloudflare
+              ? `IPTV sunucusu Cloudflare koruması nedeniyle web sunucu IP adresini engelliyor (HTTP 403). Android TV uygulaması doğrudan ev internetinizden bağlandığı için sorunsuz çalışır.`
+              : isGeoOrIpBlock
+                ? `IPTV sunucusu bulut/yurt dışı IP adresinden gelen bağlantıyı reddediyor (HTTP 403${tag})${detailSuffix}`
+                : `Sunucu erişimi reddetti (HTTP 403${tag})${detailSuffix}`
+            : `Sunucu yanıt hatası: HTTP ${result.status}${detailSuffix}`;
+
+        res.status(result.status).json({
+          error: errMsg,
+          upstreamStatus: result.status,
+          serverHeader: serverHdr || undefined,
+          serverDetail: serverDetail || undefined,
+          blockedByCloudflare: isCloudflare,
+          blockedByUpstreamPolicy: result.status === 403,
+        });
         return;
       }
 
-      const rawText = await response.text();
+      const rawText = await readHttpText(result, 25 * 1024 * 1024);
       const trimmed = rawText.trim();
       if (!trimmed) {
         res.status(502).json({error: 'Xtream sunucusu boş yanıt döndürdü.'});
@@ -493,27 +812,21 @@ async function startServer() {
         return;
       }
 
-      const {response} = await fetchWithUserAgentFallback(url, {timeoutMs: 20000});
-      if (!response.ok) {
-        if (response.body) {
-          response.body.cancel().catch(() => {});
-        }
-        res.status(response.status).json({error: `M3U listesi indirilemedi: HTTP ${response.status}`});
+      const result = await nodeHttpWithUaFallback(url, {timeoutMs: 20000, isApi: false});
+      if (result.status < 200 || result.status >= 300) {
+        result.cancel();
+        res.status(result.status).json({error: `M3U listesi indirilemedi: HTTP ${result.status}`});
         return;
       }
 
-      const contentLength = Number(response.headers.get('content-length') || 0);
+      const contentLength = Number(getHeaderString(result.headers, 'content-length') || 0);
       if (contentLength > 25 * 1024 * 1024) {
+        result.cancel();
         res.status(413).json({error: 'M3U dosyası 25 MB sınırını aşıyor.'});
         return;
       }
 
-      const text = await response.text();
-      if (text.length > 25 * 1024 * 1024) {
-        res.status(413).json({error: 'M3U dosyası 25 MB sınırını aşıyor.'});
-        return;
-      }
-
+      const text = await readHttpText(result, 25 * 1024 * 1024);
       res.json({content: text});
     } catch (err) {
       const message = err instanceof Error ? err.message : 'M3U listesi alınamadı.';
@@ -573,36 +886,36 @@ async function startServer() {
         externalSignal: upstreamAbort.signal,
       };
 
-      let {response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts);
+      let result = await nodeHttpWithRedirects(rawUrl, fetchOpts);
 
       // Strict 1-connection IPTV panels, WAF User-Agent blocks (403), or transient upstream blips
       if (
-        (response.status === 403 ||
-          response.status === 429 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504) &&
+        (result.status === 403 ||
+          result.status === 429 ||
+          result.status === 502 ||
+          result.status === 503 ||
+          result.status === 504) &&
         !upstreamAbort.signal.aborted
       ) {
-        if (response.body) {
-          response.body.cancel().catch(() => {});
-        }
+        const prevStatus = result.status;
+        result.cancel();
         await abortableDelay(preempted ? 350 : 450, upstreamAbort.signal);
-        ({response, finalUrl} =
-          response.status === 403
-            ? await fetchWithUserAgentFallback(rawUrl, fetchOpts)
-            : await fetchWithSafeRedirects(rawUrl, fetchOpts));
+        result =
+          prevStatus === 403
+            ? await nodeHttpWithUaFallback(rawUrl, fetchOpts)
+            : await nodeHttpWithRedirects(rawUrl, fetchOpts);
       }
 
-      const rawContentType = response.headers.get('content-type') || '';
+      const {finalUrl} = result;
+      const rawContentType = getHeaderString(result.headers, 'content-type');
       const lowerUrl = finalUrl.split('?')[0].toLowerCase();
       const isPlaylist =
         rawContentType.toLowerCase().includes('mpegurl') ||
         rawContentType.toLowerCase().includes('m3u8') ||
         lowerUrl.endsWith('.m3u8');
 
-      if (isPlaylist && response.ok && req.method !== 'HEAD') {
-        const text = await response.text();
+      if (isPlaylist && result.status >= 200 && result.status < 300 && req.method !== 'HEAD') {
+        const text = await readHttpText(result, 10 * 1024 * 1024);
         const rewritten = rewriteM3u8Manifest(text, finalUrl, channelKey);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
@@ -611,17 +924,17 @@ async function startServer() {
         return;
       }
 
-      res.status(response.status);
+      res.status(result.status || 502);
       const resolvedContentType = inferMediaContentType(rawContentType, finalUrl);
       res.setHeader('Content-Type', resolvedContentType);
       res.setHeader('Cache-Control', 'no-store');
 
       const copyHeaders = ['content-length', 'content-range', 'accept-ranges'];
       for (const h of copyHeaders) {
-        const val = response.headers.get(h);
+        const val = getHeaderString(result.headers, h);
         if (val) res.setHeader(h, val);
       }
-      if (!response.headers.get('accept-ranges') && !isPlaylist) {
+      if (!getHeaderString(result.headers, 'accept-ranges') && !isPlaylist) {
         res.setHeader('Accept-Ranges', 'bytes');
       }
 
@@ -629,16 +942,14 @@ async function startServer() {
       res.socket?.setNoDelay(true);
       res.flushHeaders();
 
-      if (req.method === 'HEAD' || !response.body) {
+      if (req.method === 'HEAD') {
+        result.cancel();
         res.end();
         unregister();
         return;
       }
 
-      const nodeStream = Readable.fromWeb(
-        response.body as unknown as import('node:stream/web').ReadableStream,
-        {highWaterMark: 256 * 1024}
-      );
+      const nodeStream = result.stream;
       activeNodeStream = nodeStream;
 
       nodeStream.on('end', () => {

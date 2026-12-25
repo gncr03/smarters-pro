@@ -10,6 +10,7 @@ import type {
   VodItem,
   XtreamAccountInfo,
 } from '../types/iptv';
+import {parseM3uPlaylist} from './m3uParser';
 
 interface CapacitorHttpResponse {
   status: number;
@@ -43,7 +44,7 @@ export function isAndroidTvNative(): boolean {
 }
 
 // Remember Xtream origins that block cloud server IPs (HTTP 403) so subsequent API calls go straight from browser IP
-const directXtreamOriginCache = new Set<string>();
+const directXtreamOriginCache = new Map<string, string>();
 
 function normalizeServerBase(serverUrl: string): string {
   const trimmed = serverUrl
@@ -61,10 +62,21 @@ function getSafeOrigin(url: string): string | null {
   }
 }
 
-function canTryDirectBrowserFetch(baseUrl: string): boolean {
-  if (typeof window === 'undefined') return false;
-  if (window.location.protocol !== 'https:') return true;
-  return /^https:\/\//i.test(baseUrl);
+function getDirectBrowserCandidates(baseUrl: string): string[] {
+  if (typeof window === 'undefined') return [];
+  if (window.location.protocol !== 'https:') return [baseUrl];
+  if (/^https:\/\//i.test(baseUrl)) return [baseUrl];
+  // On HTTPS pages, browsers block mixed-content http://; safely probe https:// counterpart if default port
+  try {
+    const parsed = new URL(baseUrl);
+    if (!parsed.port || parsed.port === '80' || parsed.port === '443') {
+      const upgraded = `https://${parsed.hostname}${parsed.pathname.replace(/\/+$/, '')}`;
+      return [upgraded];
+    }
+  } catch {
+    return [];
+  }
+  return [];
 }
 
 async function nativeHttpGetRaw(url: string): Promise<{status: number; data: unknown}> {
@@ -74,7 +86,7 @@ async function nativeHttpGetRaw(url: string): Promise<{status: number; data: unk
       const resp = await nativeHttp.get({
         url,
         headers: {
-          'User-Agent': 'IPTVSmartersPlayer',
+          'User-Agent': 'IPTVSmartersPro/4.0 (Android TV)',
           Accept: 'application/json, text/plain, */*',
         },
         responseType: 'text',
@@ -131,7 +143,8 @@ async function callXtreamBrowserDirect<T>(
   username: string,
   password: string,
   action?: string,
-  extraParams?: Record<string, string | number>
+  extraParams?: Record<string, string | number>,
+  timeoutMs = 10000
 ): Promise<T> {
   const endpoint = new URL(`${baseUrl}/player_api.php`);
   endpoint.searchParams.set('username', username.trim());
@@ -143,7 +156,7 @@ async function callXtreamBrowserDirect<T>(
     }
   }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 14000);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(endpoint.toString(), {
       method: 'GET',
@@ -176,12 +189,19 @@ async function callXtreamApi<T>(
 
   const base = normalizeServerBase(serverUrl);
   const origin = getSafeOrigin(base);
-  const directAllowed = canTryDirectBrowserFetch(base);
+  const cachedDirectBase = origin ? directXtreamOriginCache.get(origin) : undefined;
 
   // If this Xtream origin previously worked directly from browser IP (e.g. cloud IP was 403), prefer direct first
-  if (origin && directAllowed && directXtreamOriginCache.has(origin)) {
+  if (origin && cachedDirectBase) {
     try {
-      return await callXtreamBrowserDirect<T>(base, username, password, action, extraParams);
+      return await callXtreamBrowserDirect<T>(
+        cachedDirectBase,
+        username,
+        password,
+        action,
+        extraParams,
+        12000
+      );
     } catch {
       directXtreamOriginCache.delete(origin);
     }
@@ -208,22 +228,26 @@ async function callXtreamApi<T>(
   }
 
   if (!res.ok) {
-    // If IPTV server blocked our cloud proxy IP with 403/502/503, transparently fall back to user's browser IP
-    if (directAllowed && (res.status === 403 || res.status === 502 || res.status === 503)) {
-      try {
-        const directData = await callXtreamBrowserDirect<T>(
-          base,
-          username,
-          password,
-          action,
-          extraParams
-        );
-        if (origin) {
-          directXtreamOriginCache.add(origin);
+    // If IPTV server blocked our cloud proxy IP with 403/502/503, transparently try user's browser IP
+    if (res.status === 403 || res.status === 502 || res.status === 503) {
+      const candidates = getDirectBrowserCandidates(base);
+      for (const directBase of candidates) {
+        try {
+          const directData = await callXtreamBrowserDirect<T>(
+            directBase,
+            username,
+            password,
+            action,
+            extraParams,
+            5500
+          );
+          if (origin) {
+            directXtreamOriginCache.set(origin, directBase);
+          }
+          return directData;
+        } catch {
+          // Keep trying next candidate or fall through to server error message
         }
-        return directData;
-      } catch {
-        // Keep the server error message below
       }
     }
     throw new Error(json?.error || `Sunucu yanıt hatası: HTTP ${res.status}`);
@@ -303,7 +327,43 @@ export async function authenticateAndLoadXtream(
   streamFormat: StreamFormat
 ): Promise<{accountInfo: XtreamAccountInfo; catalog: LoadedCatalog}> {
   const base = normalizeServerBase(serverUrl);
-  const authRes = await callXtreamApi<RawXtreamAuth>(base, username, password);
+  let authRes: RawXtreamAuth;
+  try {
+    authRes = await callXtreamApi<RawXtreamAuth>(base, username, password);
+  } catch (apiErr) {
+    const msg = apiErr instanceof Error ? apiErr.message : '';
+    // Fallback to Xtream M3U endpoint (get.php) if only player_api.php is blocked by WAF (HTTP 403)
+    if (msg.includes('403')) {
+      const out = streamFormat === 'ts' ? 'ts' : 'm3u8';
+      const m3uUrl = `${base}/get.php?username=${encodeURIComponent(username.trim())}&password=${encodeURIComponent(password.trim())}&type=m3u_plus&output=${out}`;
+      try {
+        const m3uText = await fetchM3uFromUrl(m3uUrl);
+        const parsed = parseM3uPlaylist(m3uText);
+        if (
+          parsed.liveChannels.length > 0 ||
+          parsed.vodItems.length > 0 ||
+          parsed.seriesItems.length > 0
+        ) {
+          return {
+            accountInfo: {
+              username: username.trim(),
+              status: 'Active',
+              expDate: null,
+              isTrial: '0',
+              activeCons: '0',
+              maxConnections: '1',
+              createdAt: null,
+              allowedOutputFormats: ['m3u8', 'ts'],
+            },
+            catalog: parsed,
+          };
+        }
+      } catch {
+        // Re-throw the clear original HTTP 403 message below
+      }
+    }
+    throw apiErr;
+  }
 
   if (!authRes?.user_info || authRes.user_info.auth === 0) {
     throw new Error('Kullanıcı adı veya şifre doğrulanamadı.');
@@ -634,11 +694,41 @@ export async function fetchM3uFromUrl(url: string): Promise<string> {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({url}),
   });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(json?.error || 'M3U listesi yüklenemedi.');
+  const rawText = await res.text();
+  let json: {error?: string; content?: string} = {};
+  try {
+    json = rawText ? (JSON.parse(rawText) as {error?: string; content?: string}) : {};
+  } catch {
+    json = {};
   }
-  return json.content as string;
+  if (!res.ok) {
+    if (res.status === 403 || res.status === 502 || res.status === 503) {
+      const origin = getSafeOrigin(url);
+      if (origin) {
+        const candidates = getDirectBrowserCandidates(url);
+        for (const candidateUrl of candidates) {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 7000);
+          try {
+            const directRes = await fetch(candidateUrl, {
+              method: 'GET',
+              mode: 'cors',
+              signal: controller.signal,
+            });
+            if (directRes.ok) {
+              return await directRes.text();
+            }
+          } catch {
+            // Fall through to error message
+          } finally {
+            window.clearTimeout(timer);
+          }
+        }
+      }
+    }
+    throw new Error(json?.error || `M3U listesi yüklenemedi (HTTP ${res.status}).`);
+  }
+  return json.content || '';
 }
 
 export function resolvePlayableUrl(
