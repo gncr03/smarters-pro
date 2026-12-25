@@ -18,6 +18,16 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const dnsValidationCache = new Map<string, {valid: boolean; expiresAt: number}>();
 const DNS_CACHE_TTL_MS = 5 * 60 * 1000;
 
+// Remember which User-Agent each IPTV panel accepts so anti-bot WAF / HTTP 403 blocks are avoided
+const originUserAgentCache = new Map<string, string>();
+const XTREAM_USER_AGENTS = [
+  'IPTVSmartersPlayer',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'VLC/3.0.20 LibVLC/3.0.20',
+  'Dalvik/2.1.0 (Linux; U; Android 11; Shield Android TV Build/RQ1A.210105.003)',
+  'IPTVSmartersPro/4.0',
+];
+
 // Track active upstream connections per channelKey so switching channels instantly frees 1-connection IPTV slots
 const activeChannelAborters = new Map<string, Set<() => void>>();
 
@@ -188,15 +198,20 @@ async function fetchWithSafeRedirects(
     }
 
     try {
+      const cachedUa = originUserAgentCache.get(validated.origin);
+      const customHeaders = (init.headers || {}) as Record<string, string>;
+      const hasExplicitUa = Object.keys(customHeaders).some((k) => k.toLowerCase() === 'user-agent');
       const response = await fetch(validated.toString(), {
         method: init.method || 'GET',
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'IPTVSmartersPro/4.0',
+          'User-Agent': cachedUa || XTREAM_USER_AGENTS[0],
           Accept: '*/*',
+          'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
           Connection: 'keep-alive',
-          ...(init.headers || {}),
+          ...customHeaders,
+          ...(hasExplicitUa ? {} : {'User-Agent': cachedUa || XTREAM_USER_AGENTS[0]}),
         },
       });
 
@@ -222,6 +237,68 @@ async function fetchWithSafeRedirects(
   }
 
   throw new Error('Too many redirects.');
+}
+
+async function fetchWithUserAgentFallback(
+  targetUrl: string,
+  init: RequestInit & {timeoutMs?: number; externalSignal?: AbortSignal} = {},
+  maxRedirects = 8
+): Promise<{response: Response; finalUrl: string}> {
+  let originKey = '';
+  try {
+    const u = new URL(/^https?:\/\//i.test(targetUrl.trim()) ? targetUrl.trim() : `http://${targetUrl.trim()}`);
+    originKey = u.origin;
+  } catch {
+    originKey = '';
+  }
+
+  const cachedUa = originKey ? originUserAgentCache.get(originKey) : undefined;
+  const candidates = cachedUa
+    ? [cachedUa, ...XTREAM_USER_AGENTS.filter((ua) => ua !== cachedUa)]
+    : XTREAM_USER_AGENTS;
+
+  let lastResult: {response: Response; finalUrl: string} | null = null;
+  const baseHeaders = (init.headers || {}) as Record<string, string>;
+
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const ua = candidates[idx];
+    const isBrowserUa = ua.startsWith('Mozilla/');
+    const attemptHeaders: Record<string, string> = {
+      ...baseHeaders,
+      'User-Agent': ua,
+      Accept: isBrowserUa ? 'application/json, text/plain, */*' : '*/*',
+    };
+
+    const result = await fetchWithSafeRedirects(
+      targetUrl,
+      {...init, headers: attemptHeaders},
+      maxRedirects
+    );
+    lastResult = result;
+
+    if (result.response.ok) {
+      if (originKey) {
+        originUserAgentCache.set(originKey, ua);
+      }
+      return result;
+    }
+
+    const status = result.response.status;
+    // Retry with alternative User-Agents when WAF/panel rejects the current UA with 403/406/429
+    if ((status === 403 || status === 406 || status === 429) && idx < candidates.length - 1) {
+      if (result.response.body) {
+        result.response.body.cancel().catch(() => {});
+      }
+      if (init.externalSignal?.aborted) {
+        throw new Error('Client disconnected.');
+      }
+      continue;
+    }
+
+    return result;
+  }
+
+  return lastResult!;
 }
 
 async function resolveFinalSafeUrl(
@@ -356,11 +433,14 @@ async function startServer() {
         return;
       }
 
-      const cleanBase = serverUrl.trim().replace(/\/+$/, '');
+      const cleanBase = serverUrl
+        .trim()
+        .replace(/\/(player_api|panel_api|get)\.php.*$/i, '')
+        .replace(/\/+$/, '');
       const baseValidated = await validateExternalUrl(cleanBase);
       const endpoint = new URL(`${baseValidated.origin}${baseValidated.pathname.replace(/\/+$/, '')}/player_api.php`);
-      endpoint.searchParams.set('username', username);
-      endpoint.searchParams.set('password', password);
+      endpoint.searchParams.set('username', username.trim());
+      endpoint.searchParams.set('password', password.trim());
       if (typeof action === 'string' && action.trim()) {
         endpoint.searchParams.set('action', action.trim());
       }
@@ -372,13 +452,33 @@ async function startServer() {
         }
       }
 
-      const {response} = await fetchWithSafeRedirects(endpoint.toString(), {timeoutMs: 18000});
+      const {response} = await fetchWithUserAgentFallback(endpoint.toString(), {timeoutMs: 18000});
       if (!response.ok) {
-        res.status(response.status).json({error: `Sunucu yanıt hatası: HTTP ${response.status}`});
+        if (response.body) {
+          response.body.cancel().catch(() => {});
+        }
+        const errMsg =
+          response.status === 403
+            ? 'Sunucu erişimi reddetti (HTTP 403). Bilgilerinizi kontrol edin veya IPTV sunucusu bulut/web erişimini engelliyor olabilir.'
+            : `Sunucu yanıt hatası: HTTP ${response.status}`;
+        res.status(response.status).json({error: errMsg, upstreamStatus: response.status});
         return;
       }
-      const data = await response.json();
-      res.json(data);
+
+      const rawText = await response.text();
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        res.status(502).json({error: 'Xtream sunucusu boş yanıt döndürdü.'});
+        return;
+      }
+      try {
+        const data = JSON.parse(trimmed);
+        res.json(data);
+      } catch {
+        res.status(502).json({
+          error: 'Xtream sunucusu geçerli JSON yerine beklenmeyen bir yanıt döndürdü (koruma sayfası veya hatalı adres).',
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Xtream sunucusuna bağlanılamadı.';
       res.status(400).json({error: message});
@@ -393,8 +493,11 @@ async function startServer() {
         return;
       }
 
-      const {response} = await fetchWithSafeRedirects(url, {timeoutMs: 20000});
+      const {response} = await fetchWithUserAgentFallback(url, {timeoutMs: 20000});
       if (!response.ok) {
+        if (response.body) {
+          response.body.cancel().catch(() => {});
+        }
         res.status(response.status).json({error: `M3U listesi indirilemedi: HTTP ${response.status}`});
         return;
       }
@@ -472,7 +575,7 @@ async function startServer() {
 
       let {response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts);
 
-      // Strict 1-connection IPTV panels or transient upstream blips can need ~300-450ms to release/recover
+      // Strict 1-connection IPTV panels, WAF User-Agent blocks (403), or transient upstream blips
       if (
         (response.status === 403 ||
           response.status === 429 ||
@@ -485,7 +588,10 @@ async function startServer() {
           response.body.cancel().catch(() => {});
         }
         await abortableDelay(preempted ? 350 : 450, upstreamAbort.signal);
-        ({response, finalUrl} = await fetchWithSafeRedirects(rawUrl, fetchOpts));
+        ({response, finalUrl} =
+          response.status === 403
+            ? await fetchWithUserAgentFallback(rawUrl, fetchOpts)
+            : await fetchWithSafeRedirects(rawUrl, fetchOpts));
       }
 
       const rawContentType = response.headers.get('content-type') || '';

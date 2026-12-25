@@ -42,9 +42,29 @@ export function isAndroidTvNative(): boolean {
   return Boolean(window.Capacitor?.isNativePlatform?.());
 }
 
+// Remember Xtream origins that block cloud server IPs (HTTP 403) so subsequent API calls go straight from browser IP
+const directXtreamOriginCache = new Set<string>();
+
 function normalizeServerBase(serverUrl: string): string {
-  const trimmed = serverUrl.trim().replace(/\/+$/, '');
+  const trimmed = serverUrl
+    .trim()
+    .replace(/\/(player_api|panel_api|get)\.php.*$/i, '')
+    .replace(/\/+$/, '');
   return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+}
+
+function getSafeOrigin(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+function canTryDirectBrowserFetch(baseUrl: string): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.location.protocol !== 'https:') return true;
+  return /^https:\/\//i.test(baseUrl);
 }
 
 async function nativeHttpGetRaw(url: string): Promise<{status: number; data: unknown}> {
@@ -54,7 +74,7 @@ async function nativeHttpGetRaw(url: string): Promise<{status: number; data: unk
       const resp = await nativeHttp.get({
         url,
         headers: {
-          'User-Agent': 'IPTVSmartersPro/4.0 (Android TV)',
+          'User-Agent': 'IPTVSmartersPlayer',
           Accept: 'application/json, text/plain, */*',
         },
         responseType: 'text',
@@ -80,8 +100,8 @@ async function callXtreamDirect<T>(
 ): Promise<T> {
   const base = normalizeServerBase(serverUrl);
   const endpoint = new URL(`${base}/player_api.php`);
-  endpoint.searchParams.set('username', username);
-  endpoint.searchParams.set('password', password);
+  endpoint.searchParams.set('username', username.trim());
+  endpoint.searchParams.set('password', password.trim());
   if (action) endpoint.searchParams.set('action', action);
   if (extraParams) {
     for (const [k, v] of Object.entries(extraParams)) {
@@ -106,6 +126,43 @@ async function callXtreamDirect<T>(
   return data as T;
 }
 
+async function callXtreamBrowserDirect<T>(
+  baseUrl: string,
+  username: string,
+  password: string,
+  action?: string,
+  extraParams?: Record<string, string | number>
+): Promise<T> {
+  const endpoint = new URL(`${baseUrl}/player_api.php`);
+  endpoint.searchParams.set('username', username.trim());
+  endpoint.searchParams.set('password', password.trim());
+  if (action) endpoint.searchParams.set('action', action);
+  if (extraParams) {
+    for (const [k, v] of Object.entries(extraParams)) {
+      endpoint.searchParams.set(k, String(v));
+    }
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 14000);
+  try {
+    const res = await fetch(endpoint.toString(), {
+      method: 'GET',
+      mode: 'cors',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Sunucu yanıt hatası: HTTP ${res.status}`);
+    }
+    const text = (await res.text()).trim();
+    if (!text) {
+      throw new Error('Xtream sunucusu boş yanıt döndürdü.');
+    }
+    return JSON.parse(text) as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function callXtreamApi<T>(
   serverUrl: string,
   username: string,
@@ -116,16 +173,63 @@ async function callXtreamApi<T>(
   if (isAndroidTvNative()) {
     return callXtreamDirect<T>(serverUrl, username, password, action, extraParams);
   }
+
+  const base = normalizeServerBase(serverUrl);
+  const origin = getSafeOrigin(base);
+  const directAllowed = canTryDirectBrowserFetch(base);
+
+  // If this Xtream origin previously worked directly from browser IP (e.g. cloud IP was 403), prefer direct first
+  if (origin && directAllowed && directXtreamOriginCache.has(origin)) {
+    try {
+      return await callXtreamBrowserDirect<T>(base, username, password, action, extraParams);
+    } catch {
+      directXtreamOriginCache.delete(origin);
+    }
+  }
+
   const res = await fetch('/api/xtream', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({serverUrl, username, password, action, extraParams}),
+    body: JSON.stringify({
+      serverUrl: base,
+      username: username.trim(),
+      password: password.trim(),
+      action,
+      extraParams,
+    }),
   });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(json?.error || `Sunucu hatası (${res.status})`);
+
+  const rawText = await res.text();
+  let json: {error?: string} & Record<string, unknown> = {};
+  try {
+    json = rawText ? (JSON.parse(rawText) as {error?: string} & Record<string, unknown>) : {};
+  } catch {
+    json = {};
   }
-  return json as T;
+
+  if (!res.ok) {
+    // If IPTV server blocked our cloud proxy IP with 403/502/503, transparently fall back to user's browser IP
+    if (directAllowed && (res.status === 403 || res.status === 502 || res.status === 503)) {
+      try {
+        const directData = await callXtreamBrowserDirect<T>(
+          base,
+          username,
+          password,
+          action,
+          extraParams
+        );
+        if (origin) {
+          directXtreamOriginCache.add(origin);
+        }
+        return directData;
+      } catch {
+        // Keep the server error message below
+      }
+    }
+    throw new Error(json?.error || `Sunucu yanıt hatası: HTTP ${res.status}`);
+  }
+
+  return json as unknown as T;
 }
 
 function isAdultCategoryName(name: string): boolean {

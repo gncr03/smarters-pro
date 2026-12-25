@@ -94,6 +94,8 @@ export function MacPanelScreen() {
     signOutPanel,
     connectMacPlaylist,
     isLoading,
+    errorMsg,
+    clearError,
   } = useSmarters();
 
   const [devices, setDevices] = useState<MacDeviceRecord[]>([]);
@@ -589,6 +591,23 @@ export function MacPanelScreen() {
               </div>
             )}
 
+            {errorMsg && (
+              <div className="rounded-xl px-4 py-3 text-sm flex items-center justify-between gap-2.5 border bg-rose-500/15 border-rose-500/40 text-rose-200">
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearError}
+                  className="p-1 rounded hover:bg-white/10 text-rose-200 cursor-pointer"
+                  aria-label="Kapat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Quick Info Strip */}
             <div className="rounded-xl bg-[#0A0A0A] border border-white/10 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-2 text-xs">
@@ -1012,7 +1031,11 @@ export function MacPanelScreen() {
                                 <button
                                   type="button"
                                   disabled={isLoading || busy}
-                                  onClick={() => void connectMacPlaylist(pl, pl.macId)}
+                                  onClick={() => {
+                                    setFeedback(null);
+                                    clearError();
+                                    void connectMacPlaylist(pl, pl.macId);
+                                  }}
                                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#006B7D] hover:bg-[#008299] text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
                                 >
                                   <Play className="w-3.5 h-3.5 fill-current" />

@@ -374,7 +374,6 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         saveAndActivateProfile(profile, loaded);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Xtream sunucusuna bağlanılamadı.');
-        throw err;
       } finally {
         setIsLoading(false);
       }
@@ -406,7 +405,6 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         saveAndActivateProfile(profile, loaded);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'M3U listesi yüklenemedi.');
-        throw err;
       } finally {
         setIsLoading(false);
       }
@@ -437,7 +435,6 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         saveAndActivateProfile(profile, loaded);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'M3U dosyası okunamadı.');
-        throw err;
       } finally {
         setIsLoading(false);
       }
@@ -552,7 +549,6 @@ export function SmartersProvider({children}: {children: React.ReactNode}) {
         }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'MAC çalma listesi yüklenemedi.');
-        throw err;
       } finally {
         setIsLoading(false);
       }
