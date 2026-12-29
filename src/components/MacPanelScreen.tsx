@@ -135,6 +135,7 @@ export function MacPanelScreen() {
   const [copiedMac, setCopiedMac] = useState(false);
 
   const [editingPlaylist, setEditingPlaylist] = useState<MacPlaylistRecord | null>(null);
+  const [editMacInput, setEditMacInput] = useState('');
   const [editType, setEditType] = useState<AssignTab>('xtream');
   const [editName, setEditName] = useState('');
   const [editUser, setEditUser] = useState('');
@@ -398,7 +399,10 @@ export function MacPanelScreen() {
 
   const openEditPlaylistModal = (pl: MacPlaylistRecord) => {
     setFeedback(null);
+    const currentDisplay =
+      devices.find((d) => d.macId === pl.macId)?.macAddress || formatMacAddress(pl.macId);
     setEditingPlaylist(pl);
+    setEditMacInput(currentDisplay);
     setEditType(pl.type);
     setEditName(pl.name);
     setEditUser(pl.username || '');
@@ -410,16 +414,34 @@ export function MacPanelScreen() {
 
   const handleSaveEditPlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPlaylist) return;
+    if (!editingPlaylist || !firebaseUser) return;
     setFeedback(null);
+
+    const oldDisplay =
+      devices.find((d) => d.macId === editingPlaylist.macId)?.macAddress ||
+      formatMacAddress(editingPlaylist.macId);
+    const normalizedNewMac = normalizeMacId(editMacInput);
+    const isMacChanged =
+      normalizedNewMac.length > 0 && normalizedNewMac !== editingPlaylist.macId;
+
+    if (!editMacInput.trim() || (isMacChanged && !isValidMacInput(editMacInput))) {
+      showNotice(
+        'err',
+        'Güvenlik için hem harf hem rakam içeren geçerli bir kod girin (örn: GNCR2026A1).'
+      );
+      return;
+    }
+
     setBusy(true);
     try {
       const nextName =
         editName.trim() ||
         (editType === 'xtream' ? `${editUser.trim()} Listesi` : 'M3U Listesi');
-      await updateMacPlaylist({
+      const result = await updateMacPlaylist({
         macId: editingPlaylist.macId,
         playlistId: editingPlaylist.id,
+        ownerId: firebaseUser.uid,
+        newMacAddress: editMacInput,
         playlist: {
           name: nextName,
           type: editType,
@@ -430,10 +452,19 @@ export function MacPanelScreen() {
         },
       });
       setEditingPlaylist(null);
-      showNotice(
-        'ok',
-        `"${nextName}" bilgileri güncellendi. Cihaz yeni kullanıcı, şifre ve DNS bilgileriyle otomatik yenilenir.`
-      );
+      if (result.moved) {
+        setSelectedMacId(result.macId);
+        setAssignMacInput(result.displayMac);
+        showNotice(
+          'ok',
+          `"${nextName}" ${oldDisplay} adresinden ${result.displayMac} koduna taşındı ve güncellendi.`
+        );
+      } else {
+        showNotice(
+          'ok',
+          `"${nextName}" bilgileri güncellendi. Cihaz yeni kullanıcı, şifre ve DNS bilgileriyle otomatik yenilenir.`
+        );
+      }
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Çalma listesi güncellenemedi.');
     } finally {
@@ -1444,12 +1475,7 @@ export function MacPanelScreen() {
                   Çalma Listesini Değiştir
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  MAC:{' '}
-                  <span className="font-mono text-sky-300">
-                    {devices.find((d) => d.macId === editingPlaylist.macId)?.macAddress ||
-                      formatMacAddress(editingPlaylist.macId)}
-                  </span>{' '}
-                  — Kullanıcı adı, şifre ve DNS adresini güncelleyebilirsiniz.
+                  Kod / MAC, kullanıcı adı, şifre ve DNS adresini güncelleyebilirsiniz.
                 </p>
               </div>
               <button
@@ -1489,6 +1515,42 @@ export function MacPanelScreen() {
             </div>
 
             <form onSubmit={handleSaveEditPlaylist} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Kod / MAC Adresi (harf ve rakam, çift nokta olmadan)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={editMacInput}
+                    onChange={(e) => setEditMacInput(e.target.value.toUpperCase())}
+                    placeholder="GNCR2026A1"
+                    className="flex-1 min-w-0 px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setEditMacInput(generateRandomDeviceCode(10))}
+                    className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-teal-300 cursor-pointer whitespace-nowrap shrink-0"
+                    title="Rastgele güvenli kod üret"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    Kod Üret
+                  </button>
+                </div>
+                {normalizeMacId(editMacInput) !== editingPlaylist.macId &&
+                  editMacInput.trim().length > 0 &&
+                  (isValidMacInput(editMacInput) ? (
+                    <p className="text-[11px] text-sky-300 mt-1">
+                      Liste yeni koda ({formatMacAddress(editMacInput)}) taşınacak ve eski koddaki yayın kapatılacak.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-amber-400 mt-1">
+                      Güvenlik için en az bir harf ve bir rakam kullanın (örn: GNCR2026A1).
+                    </p>
+                  ))}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
                   Çalma Listesi Adı

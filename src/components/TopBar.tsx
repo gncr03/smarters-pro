@@ -118,7 +118,9 @@ export function TopBar() {
               className="tv-focus inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#121619] hover:bg-[#1B2226] border border-white/10 text-xs font-semibold text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Users className="w-3.5 h-3.5 text-[#D4B47C]" />
-              <span className="max-w-[120px] truncate">{activeProfile.name}</span>
+              <span className="max-w-[120px] truncate">
+                {settings.language === 'tr' ? 'Hesaplar' : 'Accounts'}
+              </span>
             </button>
           </div>
         )}

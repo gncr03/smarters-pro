@@ -114,7 +114,8 @@
                 android:maxWidth="110dp"
                 android:maxLines="1"
                 android:textColor="@color/tv_text_muted"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/tabLowBandwidth"

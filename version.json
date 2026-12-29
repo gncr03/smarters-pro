@@ -1,10 +1,10 @@
 {
-  "versionCode": 26,
-  "versionName": "2.12.0",
+  "versionCode": 27,
+  "versionName": "2.13.0",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
   "apkUrls": {
     "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
     "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
   },
-  "releaseNotes": "Güvenlik için cihaz kodları artık hem harf hem rakam içerecek şekilde güncellendi (örn. GNCR2026A1). Web paneline rastgele kod üretici, hızlı arama ve yenileme düğmesi eklendi."
+  "releaseNotes": "Ana ekranda yer kaplayan çalma listesi adı kaldırıldı (Hesaplar bölümünde görünmeye devam ediyor)."
 }

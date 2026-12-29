@@ -393,12 +393,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateHeaderAccountLabel() {
-        val label = activeProfile?.name
-        binding.tvActiveAccount.text = if (!label.isNullOrBlank()) {
-            label
-        } else {
-            "MAC: ${app.macManager.getDeviceIdentity().macAddress}"
-        }
+        binding.tvActiveAccount.text = ""
+        binding.tvActiveAccount.visibility = View.GONE
     }
 
     private fun setupMacExpiredOverlay() {

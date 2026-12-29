@@ -67,8 +67,6 @@ export function DashboardScreen() {
     });
   };
 
-  const loginDisplay = activeProfile?.name || 'GncrTv';
-
   return (
     <div className="relative min-h-screen flex flex-col justify-between bg-black text-white overflow-x-hidden">
       {/* Authentic Smarters Pro Top Header */}
@@ -359,17 +357,12 @@ export function DashboardScreen() {
       </main>
 
       {/* Authentic Smarters Pro Bottom Info Strip */}
-      <footer className="w-full max-w-[1440px] mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-around gap-4 text-sm sm:text-base text-slate-200">
+      <footer className="w-full max-w-[1440px] mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-center gap-4 text-sm sm:text-base text-slate-200">
         <div>
           <span className="text-slate-300">{t('accountExp')} : </span>
           <span className="font-medium text-white">
             {formatExpDate(activeProfile?.accountInfo?.expDate)}
           </span>
-        </div>
-
-        <div className="truncate max-w-md">
-          <span className="text-slate-300">Giriş : </span>
-          <span className="font-bold text-white">{loginDisplay}</span>
         </div>
       </footer>
 

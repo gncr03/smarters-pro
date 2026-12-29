@@ -411,11 +411,28 @@ export async function assignPlaylistToMac(params: {
 export async function updateMacPlaylist(params: {
   macId: string;
   playlistId: string;
+  ownerId?: string;
+  newMacAddress?: string;
   playlist: AssignMacPlaylistInput;
-}): Promise<void> {
+}): Promise<{macId: string; moved: boolean; displayMac: string}> {
   const cleanMacId = normalizeMacId(params.macId);
   if (!MAC_ID_REGEX.test(cleanMacId)) {
-    throw new Error('Geçerli bir numara veya MAC adresi bulunamadı.');
+    throw new Error('Geçerli bir kod veya MAC adresi bulunamadı.');
+  }
+
+  const rawTarget = (params.newMacAddress || '').trim();
+  const targetMacId = rawTarget ? normalizeMacId(rawTarget) : cleanMacId;
+  const isMoving = targetMacId !== cleanMacId;
+
+  if (isMoving) {
+    if (!isValidMacInput(rawTarget)) {
+      throw new Error(
+        'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
+      );
+    }
+    if (!params.ownerId) {
+      throw new Error('Kod/MAC değiştirmek için oturum bilgisi gereklidir.');
+    }
   }
 
   const cleanName = params.playlist.name.trim().slice(0, 100);
@@ -436,9 +453,6 @@ export async function updateMacPlaylist(params: {
     throw new Error('M3U URL adresi gereklidir.');
   }
 
-  const docPath = `macDevices/${cleanMacId}/playlists/${params.playlistId}`;
-  const playlistRef = doc(db, 'macDevices', cleanMacId, 'playlists', params.playlistId);
-
   const snapshotPayload: ActiveMacPlaylistSnapshot = {
     id: params.playlistId,
     name: cleanName,
@@ -449,31 +463,110 @@ export async function updateMacPlaylist(params: {
     m3uUrl,
   };
 
+  if (!isMoving) {
+    const docPath = `macDevices/${cleanMacId}/playlists/${params.playlistId}`;
+    const playlistRef = doc(db, 'macDevices', cleanMacId, 'playlists', params.playlistId);
+    try {
+      await updateDoc(playlistRef, {
+        name: cleanName,
+        type: params.playlist.type,
+        serverUrl,
+        username,
+        password,
+        m3uUrl,
+        updatedAt: serverTimestamp(),
+      });
+
+      // Keep parent MacDevice activePlaylist in sync so the player picks up updated credentials immediately
+      const deviceRef = doc(db, 'macDevices', cleanMacId);
+      const deviceSnap = await getDoc(deviceRef);
+      if (deviceSnap.exists()) {
+        const currentActive = parseActivePlaylist(deviceSnap.data().activePlaylist);
+        if (currentActive && currentActive.id === params.playlistId) {
+          await updateDoc(deviceRef, {
+            activePlaylist: snapshotPayload,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      return {
+        macId: cleanMacId,
+        moved: false,
+        displayMac: formatMacAddress(rawTarget || cleanMacId),
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, docPath);
+    }
+  }
+
+  const targetDisplayMac = formatMacAddress(rawTarget);
+  const oldDeviceRef = doc(db, 'macDevices', cleanMacId);
+  const targetDeviceRef = doc(db, 'macDevices', targetMacId);
+  const oldPlaylistRef = doc(db, 'macDevices', cleanMacId, 'playlists', params.playlistId);
+  const targetPlaylistRef = doc(db, 'macDevices', targetMacId, 'playlists', params.playlistId);
+  const docPath = `macDevices/${targetMacId}/playlists/${params.playlistId}`;
+
   try {
-    await updateDoc(playlistRef, {
+    const [oldDeviceSnap, targetDeviceSnap] = await Promise.all([
+      getDoc(oldDeviceRef),
+      getDoc(targetDeviceRef),
+    ]);
+
+    const oldData = oldDeviceSnap.exists() ? oldDeviceSnap.data() : null;
+    const oldActive = oldData ? parseActivePlaylist(oldData.activePlaylist) : null;
+    const wasActiveOnOld = Boolean(oldActive && oldActive.id === params.playlistId);
+    const inheritedLabel = oldData?.label ? String(oldData.label) : `Cihaz ${targetMacId.slice(-4)}`;
+    const inheritedExpiresAt = oldData ? sanitizeExpiresAt(oldData.expiresAt) : null;
+
+    if (!targetDeviceSnap.exists()) {
+      await registerOrUpdateMacDevice({
+        ownerId: params.ownerId!,
+        macAddress: rawTarget,
+        label: inheritedLabel,
+        expiresAt: inheritedExpiresAt,
+      });
+    }
+
+    const targetActive = targetDeviceSnap.exists()
+      ? parseActivePlaylist(targetDeviceSnap.data().activePlaylist)
+      : null;
+
+    await setDoc(targetPlaylistRef, {
+      macId: targetMacId,
+      ownerId: params.ownerId!,
       name: cleanName,
       type: params.playlist.type,
       serverUrl,
       username,
       password,
       m3uUrl,
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
-    // Keep parent MacDevice activePlaylist in sync so the player picks up updated credentials immediately
-    const deviceRef = doc(db, 'macDevices', cleanMacId);
-    const deviceSnap = await getDoc(deviceRef);
-    if (deviceSnap.exists()) {
-      const currentActive = parseActivePlaylist(deviceSnap.data().activePlaylist);
-      if (currentActive && currentActive.id === params.playlistId) {
-        await updateDoc(deviceRef, {
-          activePlaylist: snapshotPayload,
-          updatedAt: serverTimestamp(),
-        });
-      }
+    if (wasActiveOnOld || !targetActive) {
+      await updateDoc(targetDeviceRef, {
+        status: 'active',
+        activePlaylist: snapshotPayload,
+        updatedAt: serverTimestamp(),
+      });
     }
+
+    await deleteDoc(oldPlaylistRef);
+    if (wasActiveOnOld && oldDeviceSnap.exists()) {
+      await updateDoc(oldDeviceRef, {
+        activePlaylist: null,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      macId: targetMacId,
+      moved: true,
+      displayMac: targetDisplayMac,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
+    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 
