@@ -103,6 +103,7 @@ export function MacPanelScreen() {
   const [selectedPlaylists, setSelectedPlaylists] = useState<MacPlaylistRecord[]>([]);
 
   const [newMacInput, setNewMacInput] = useState(deviceIdentity.macAddress);
+  const [assignMacInput, setAssignMacInput] = useState(deviceIdentity.macAddress);
   const [newLabelInput, setNewLabelInput] = useState('Bu Cihaz (Oynatıcı)');
   const [newDurationPreset, setNewDurationPreset] = useState<DurationPreset>('unlimited');
   const [newCustomExpiry, setNewCustomExpiry] = useState(() =>
@@ -220,6 +221,14 @@ export function MacPanelScreen() {
     }
   }, [selectedDevice?.macId, selectedDevice?.expiresAt]);
 
+  useEffect(() => {
+    if (selectedDevice?.macAddress) {
+      setAssignMacInput(selectedDevice.macAddress);
+    } else if (selectedMacId) {
+      setAssignMacInput(formatMacAddress(selectedMacId));
+    }
+  }, [selectedMacId, selectedDevice?.macAddress]);
+
   const handleCopyMac = () => {
     navigator.clipboard?.writeText(deviceIdentity.macAddress).catch(() => {});
     setCopiedMac(true);
@@ -231,7 +240,7 @@ export function MacPanelScreen() {
     if (!firebaseUser) return;
     setFeedback(null);
     if (!isValidMacInput(newMacInput)) {
-      showNotice('err', 'Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55).');
+      showNotice('err', 'Geçerli bir numara veya MAC adresi girin (örn: 05442233030).');
       return;
     }
     const expiresAt = presetToExpiresAt(newDurationPreset, newCustomExpiry);
@@ -241,6 +250,7 @@ export function MacPanelScreen() {
     }
     setBusy(true);
     try {
+      const displayMac = formatMacAddress(newMacInput);
       const macId = await registerOrUpdateMacDevice({
         ownerId: firebaseUser.uid,
         macAddress: newMacInput,
@@ -248,10 +258,11 @@ export function MacPanelScreen() {
         expiresAt,
       });
       setSelectedMacId(macId);
+      setAssignMacInput(displayMac);
       const expText = expiresAt ? ` (Bitiş: ${formatExpiryDateTime(expiresAt)})` : ' (Sınırsız)';
-      showNotice('ok', `${formatMacAddress(macId)} MAC adresi panele kaydedildi${expText}.`);
+      showNotice('ok', `${displayMac} numarası panele kaydedildi${expText}.`);
     } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'MAC adresi kaydedilemedi.');
+      showNotice('err', err instanceof Error ? err.message : 'Numara/MAC adresi kaydedilemedi.');
     } finally {
       setBusy(false);
     }
@@ -306,18 +317,23 @@ export function MacPanelScreen() {
     if (!firebaseUser) return;
     setFeedback(null);
 
-    const targetMac = selectedDevice?.macAddress || newMacInput || deviceIdentity.macAddress;
+    const targetMac =
+      assignMacInput.trim() || selectedDevice?.macAddress || newMacInput || deviceIdentity.macAddress;
     if (!isValidMacInput(targetMac)) {
-      showNotice('err', 'Önce geçerli bir MAC adresi seçin veya kaydedin.');
+      showNotice('err', 'Geçerli bir numara veya MAC adresi girin (örn: 05442233030).');
       return;
     }
+
+    const displayTarget = formatMacAddress(targetMac);
+    const macId = normalizeMacId(targetMac);
+    const matchedDev = devices.find((d) => d.macId === macId);
 
     setBusy(true);
     try {
       await assignPlaylistToMac({
         ownerId: firebaseUser.uid,
         macAddress: targetMac,
-        deviceLabel: selectedDevice?.label || newLabelInput || 'IPTV Cihazı',
+        deviceLabel: matchedDev?.label || newLabelInput || `Cihaz ${macId.slice(-4)}`,
         playlist: {
           name: plName.trim() || (assignTab === 'xtream' ? `${plUser} Listesi` : 'M3U Listesi'),
           type: assignTab,
@@ -327,8 +343,8 @@ export function MacPanelScreen() {
           m3uUrl: plM3uUrl,
         },
       });
-      const macId = normalizeMacId(targetMac);
       setSelectedMacId(macId);
+      setAssignMacInput(displayTarget);
       setPlName('');
       setPlServer('');
       setPlUser('');
@@ -336,7 +352,7 @@ export function MacPanelScreen() {
       setPlM3uUrl('');
       showNotice(
         'ok',
-        `${formatMacAddress(macId)} adresine çalma listesi yüklendi ve cihazda otomatik aktif edildi.`
+        `${displayTarget} numarasına çalma listesi yüklendi ve cihazda otomatik aktif edildi.`
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Çalma listesi yüklenemedi.');
@@ -771,19 +787,19 @@ export function MacPanelScreen() {
                 <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-5 space-y-4">
                   <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
                     <Plus className="w-4 h-4 text-sky-400" />
-                    Yeni MAC Adresi Tanımla
+                    Yeni Numara / MAC Adresi Tanımla
                   </h3>
                   <form onSubmit={handleRegisterDevice} className="space-y-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
-                        MAC Adresi
+                        Numara veya MAC Adresi (çift nokta olmadan)
                       </label>
                       <input
                         type="text"
                         required
                         value={newMacInput}
                         onChange={(e) => setNewMacInput(e.target.value.toUpperCase())}
-                        placeholder="A4:3B:9F:12:C8:55"
+                        placeholder="05442233030"
                         className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
                       />
                     </div>
@@ -839,7 +855,7 @@ export function MacPanelScreen() {
                       disabled={busy}
                       className="w-full py-2.5 rounded-lg bg-slate-800 hover:bg-[#006B7D] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      MAC Adresini Kaydet
+                      Numara / MAC Kaydet
                     </button>
                   </form>
                 </section>
@@ -1076,7 +1092,7 @@ export function MacPanelScreen() {
                     <div className="flex items-center gap-2">
                       <Upload className="w-4 h-4 text-sky-400" />
                       <h2 className="font-display text-base font-bold text-white">
-                        MAC Adresine Çalma Listesi Yükle
+                        Numara / MAC Adresine Çalma Listesi Yükle
                       </h2>
                     </div>
 
@@ -1107,6 +1123,20 @@ export function MacPanelScreen() {
                   </div>
 
                   <form onSubmit={handleAssignPlaylist} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Hedef Numara / MAC Adresi (çift nokta olmadan)
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={assignMacInput}
+                        onChange={(e) => setAssignMacInput(e.target.value.toUpperCase())}
+                        placeholder="05442233030"
+                        className="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
                         Çalma Listesi Adı
@@ -1213,7 +1243,7 @@ export function MacPanelScreen() {
                     >
                       {busy
                         ? 'Yükleniyor...'
-                        : `${selectedDevice?.macAddress || formatMacAddress(selectedMacId)} Adresine Yükle`}
+                        : `${assignMacInput.trim() ? formatMacAddress(assignMacInput) : selectedDevice?.macAddress || formatMacAddress(selectedMacId)} Adresine Yükle`}
                     </button>
                   </form>
                 </section>
@@ -1242,7 +1272,8 @@ export function MacPanelScreen() {
                 <p className="text-xs text-slate-400 mt-0.5">
                   MAC:{' '}
                   <span className="font-mono text-sky-300">
-                    {formatMacAddress(editingPlaylist.macId)}
+                    {devices.find((d) => d.macId === editingPlaylist.macId)?.macAddress ||
+                      formatMacAddress(editingPlaylist.macId)}
                   </span>{' '}
                   — Kullanıcı adı, şifre ve DNS adresini güncelleyebilirsiniz.
                 </p>

@@ -26,7 +26,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="CİHAZ MAC ADRESİ (PANEL BAĞLANTISI)"
+                android:text="CİHAZ NUMARASI / MAC (PANEL BAĞLANTISI)"
                 android:textColor="@color/tv_text_muted"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -82,7 +82,7 @@
                     android:gravity="center"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
-                    android:text="MAC Gir"
+                    android:text="MAC / No Gir"
                     android:textColor="@color/tv_gold_light"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -105,10 +105,9 @@
                     android:layout_weight="1"
                     android:background="@drawable/bg_tv_input"
                     android:fontFamily="monospace"
-                    android:hint="AA:BB:CC:DD:EE:FF"
+                    android:hint="Örn: 05442233030"
                     android:imeOptions="actionDone"
-                    android:inputType="textCapCharacters|textNoSuggestions"
-                    android:maxLength="17"
+                    android:inputType="number"
                     android:paddingStart="10dp"
                     android:paddingEnd="10dp"
                     android:textColor="@color/tv_text_primary"

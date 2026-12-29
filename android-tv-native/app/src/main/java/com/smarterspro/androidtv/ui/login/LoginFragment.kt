@@ -125,7 +125,10 @@ class LoginFragment : Fragment() {
             val showing = binding.macEditRow.visibility == View.VISIBLE
             binding.macEditRow.visibility = if (showing) View.GONE else View.VISIBLE
             if (!showing) {
-                binding.etCustomMac.setText(mainActivity.app.macManager.getDeviceIdentity().macAddress)
+                val current = mainActivity.app.macManager.getDeviceIdentity().macAddress
+                val prefill = if (current.contains(':')) "" else current
+                binding.etCustomMac.setText(prefill)
+                binding.etCustomMac.setSelection(prefill.length)
                 binding.etCustomMac.requestFocus()
             }
         }
@@ -134,13 +137,13 @@ class LoginFragment : Fragment() {
             val raw = binding.etCustomMac.text?.toString().orEmpty().trim()
             val updated = mainActivity.app.macManager.setCustomMacAddress(raw)
             if (updated == null) {
-                binding.tvMacPanelStatus.text = "Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55)."
+                binding.tvMacPanelStatus.text = "Geçerli bir numara girin (örn: 05442233030)."
                 return@setOnClickListener
             }
             mainActivity.app.macManager.clearLastSyncedSignature()
             binding.tvDeviceMac.text = updated.macAddress
             binding.macEditRow.visibility = View.GONE
-            binding.tvMacPanelStatus.text = "MAC kaydedildi. Panelden çalma listesi çekiliyor..."
+            binding.tvMacPanelStatus.text = "Numara (${updated.macAddress}) kaydedildi. Panelden çalma listesi çekiliyor..."
             mainActivity.triggerMacSyncNow(forceReload = true)
         }
     }

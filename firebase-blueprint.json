@@ -7,10 +7,10 @@
       "properties": {
         "macAddress": {
           "type": "string",
-          "description": "Formatted uppercase MAC address (AA:BB:CC:DD:EE:FF).",
-          "minLength": 17,
-          "maxLength": 17,
-          "pattern": "^([0-9A-F]{2}:){5}[0-9A-F]{2}$"
+          "description": "Plain numeric/alphanumeric device number without colons (e.g. 05442233030) or legacy formatted MAC address (AA:BB:CC:DD:EE:FF).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^([0-9A-Z]+|([0-9A-F]{2}:){5}[0-9A-F]{2})$"
         },
         "label": {
           "type": "string",
@@ -58,10 +58,10 @@
       "properties": {
         "macId": {
           "type": "string",
-          "description": "Normalized 12-character hex MAC document ID matching the parent MacDevice.",
-          "minLength": 12,
-          "maxLength": 12,
-          "pattern": "^[0-9A-F]{12}$"
+          "description": "Normalized alphanumeric device number or MAC document ID matching the parent MacDevice.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[0-9A-Z]+$"
         },
         "ownerId": {
           "type": "string",

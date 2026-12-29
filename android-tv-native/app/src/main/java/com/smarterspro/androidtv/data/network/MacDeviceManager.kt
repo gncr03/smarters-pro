@@ -18,8 +18,8 @@ import java.util.Locale
 import java.util.TimeZone
 
 data class MacIdentity(
-    val macId: String,      // 12 uppercase hex chars, e.g. 02A43B9F12C8
-    val macAddress: String  // AA:BB:CC:DD:EE:FF
+    val macId: String,      // Normalized uppercase alphanumeric ID (1..128 chars), e.g. 05442233030
+    val macAddress: String  // Plain number (05442233030) or legacy AA:BB:CC:DD:EE:FF
 )
 
 data class MacActivePlaylist(
@@ -86,12 +86,12 @@ class MacDeviceManager(
     }
 
     fun setCustomMacAddress(raw: String): MacIdentity? {
-        val hex = normalizeMacId(raw)
-        if (hex.length != 12) return null
-        val formatted = formatMac(hex)
+        val clean = normalizeMacId(raw)
+        if (clean.isEmpty()) return null
+        val formatted = formatMac(raw)
         prefs.edit().putString(KEY_MAC_ADDRESS, formatted).apply()
         clearCachedExpiry()
-        return MacIdentity(macId = hex, macAddress = formatted)
+        return MacIdentity(macId = clean, macAddress = formatted)
     }
 
     fun resetToDefaultMac(): MacIdentity {
@@ -168,8 +168,8 @@ class MacDeviceManager(
     suspend fun fetchMacDevice(macId: String = getDeviceIdentity().macId): MacFetchResult =
         withContext(Dispatchers.IO) {
             val cleanMacId = normalizeMacId(macId)
-            if (cleanMacId.length != 12) {
-                return@withContext MacFetchResult.Error("Geçersiz MAC adresi.")
+            if (cleanMacId.isEmpty() || cleanMacId.length > 128) {
+                return@withContext MacFetchResult.Error("Geçersiz numara veya MAC adresi.")
             }
 
             val projectId = BuildConfig.FIREBASE_PROJECT_ID
@@ -302,17 +302,24 @@ class MacDeviceManager(
         private const val KEY_CACHED_EXPIRY_MAC = "cached_mac_expiry_mac_id_v1"
         private const val KEY_CACHED_EXPIRY_MS = "cached_mac_expiry_ms_v1"
         private const val KEY_MAX_SEEN_SERVER_MS = "max_seen_server_time_ms_v1"
-        private val HEX_ONLY = Regex("[^0-9A-F]")
+        private val ALNUM_ONLY = Regex("[^0-9A-Z]")
+        private val LEGACY_HEX_MAC = Regex("^[0-9A-F]{12}$")
 
         fun normalizeMacId(raw: String): String =
-            raw.uppercase().replace(HEX_ONLY, "").take(12)
+            raw.uppercase().replace(ALNUM_ONLY, "").take(128)
 
-        fun isValidMac(raw: String): Boolean = normalizeMacId(raw).length == 12
+        fun isValidMac(raw: String): Boolean {
+            val clean = normalizeMacId(raw)
+            return clean.isNotEmpty() && clean.length <= 128
+        }
 
         fun formatMac(raw: String): String {
-            val hex = normalizeMacId(raw)
-            if (hex.length != 12) return raw.trim().uppercase()
-            return hex.chunked(2).joinToString(":")
+            val trimmed = raw.trim().uppercase()
+            val clean = normalizeMacId(trimmed)
+            if (trimmed.contains(':') && clean.length == 12 && LEGACY_HEX_MAC.matches(clean)) {
+                return clean.chunked(2).joinToString(":")
+            }
+            return clean.ifEmpty { trimmed }
         }
 
         fun formatExpiryDate(ms: Long): String {

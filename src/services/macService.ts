@@ -19,8 +19,8 @@ import {db, handleFirestoreError, OperationType} from './firebase';
 const STORAGE_DEVICE_MAC = 'smarters_device_mac_v1';
 
 export interface DeviceIdentity {
-  macId: string; // 12 uppercase hex chars, e.g. 02A43B9F12C8
-  macAddress: string; // AA:BB:CC:DD:EE:FF
+  macId: string; // Normalized uppercase alphanumeric ID (1..128 chars), e.g. 05442233030 or 02A43B9F12C8
+  macAddress: string; // Plain number (e.g. 05442233030) or legacy AA:BB:CC:DD:EE:FF
 }
 
 export interface ActiveMacPlaylistSnapshot {
@@ -69,7 +69,8 @@ export interface AssignMacPlaylistInput {
 }
 
 const HEX_CHARS = '0123456789ABCDEF';
-const MAC_ID_REGEX = /^[0-9A-F]{12}$/;
+const MAC_ID_REGEX = /^[0-9A-Z]{1,128}$/;
+const LEGACY_HEX_MAC_REGEX = /^[0-9A-F]{12}$/;
 
 function randomBytes(length: number): Uint8Array {
   const bytes = new Uint8Array(length);
@@ -84,13 +85,16 @@ function randomBytes(length: number): Uint8Array {
 }
 
 export function normalizeMacId(raw: string): string {
-  return raw.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12);
+  return raw.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 128);
 }
 
 export function formatMacAddress(raw: string): string {
-  const hex = normalizeMacId(raw);
-  if (hex.length !== 12) return raw.trim().toUpperCase();
-  return hex.match(/.{1,2}/g)!.join(':');
+  const trimmed = raw.trim().toUpperCase();
+  const clean = normalizeMacId(trimmed);
+  if (trimmed.includes(':') && clean.length === 12 && LEGACY_HEX_MAC_REGEX.test(clean)) {
+    return clean.match(/.{1,2}/g)!.join(':');
+  }
+  return clean || trimmed;
 }
 
 export function isValidMacInput(raw: string): boolean {
@@ -190,9 +194,9 @@ export async function registerOrUpdateMacDevice(params: {
 }): Promise<string> {
   const macId = normalizeMacId(params.macAddress);
   if (!MAC_ID_REGEX.test(macId)) {
-    throw new Error('Geçerli bir 12 haneli MAC adresi girin (örn: A4:3B:9F:12:C8:55).');
+    throw new Error('Geçerli bir numara veya MAC adresi girin (örn: 05442233030).');
   }
-  const formattedMac = formatMacAddress(macId);
+  const formattedMac = formatMacAddress(params.macAddress);
   const cleanLabel = (params.label.trim() || `Cihaz ${macId.slice(-4)}`).slice(0, 80);
 
   const docPath = `macDevices/${macId}`;
@@ -237,7 +241,7 @@ export async function setMacDeviceExpiry(
 ): Promise<void> {
   const cleanMacId = normalizeMacId(macId);
   if (!MAC_ID_REGEX.test(cleanMacId)) {
-    throw new Error('Geçerli bir MAC adresi bulunamadı.');
+    throw new Error('Geçerli bir numara veya MAC adresi bulunamadı.');
   }
   const docPath = `macDevices/${cleanMacId}`;
   try {
@@ -363,7 +367,7 @@ export async function updateMacPlaylist(params: {
 }): Promise<void> {
   const cleanMacId = normalizeMacId(params.macId);
   if (!MAC_ID_REGEX.test(cleanMacId)) {
-    throw new Error('Geçerli bir MAC adresi bulunamadı.');
+    throw new Error('Geçerli bir numara veya MAC adresi bulunamadı.');
   }
 
   const cleanName = params.playlist.name.trim().slice(0, 100);

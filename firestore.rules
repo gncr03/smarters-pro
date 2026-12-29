@@ -40,7 +40,7 @@ service cloud.firestore {
     }
 
     function isValidMacId(macId) {
-      return macId is string && macId.size() == 12 && macId.matches('^[0-9A-F]{12}$');
+      return macId is string && macId.size() >= 1 && macId.size() <= 128 && macId.matches('^[0-9A-Z]+$');
     }
 
     function isValidActivePlaylist(pl) {
@@ -84,8 +84,9 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.macAddress is string
-        && data.macAddress.size() == 17
-        && data.macAddress.matches('^([0-9A-F]{2}:){5}[0-9A-F]{2}$')
+        && data.macAddress.size() >= 1
+        && data.macAddress.size() <= 128
+        && data.macAddress.matches('^([0-9A-Z]+|([0-9A-F]{2}:){5}[0-9A-F]{2})$')
         && (!('deviceKey' in data) || (data.deviceKey is string && data.deviceKey.size() <= 12))
         && (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is int && data.expiresAt >= 0 && data.expiresAt <= 4102444800000))
         && data.label is string
@@ -159,7 +160,7 @@ service cloud.firestore {
 
     // Registered MAC devices
     match /macDevices/{macId} {
-      // Single-document lookup by exact 48-bit MAC ID allows TV/player auto-sync and expiry check without Google login on TV;
+      // Single-document lookup by exact device number/MAC ID allows TV/player auto-sync and expiry check without Google login on TV;
       // list/create/update/delete remain strictly restricted to verified owners and admins.
       allow get: if isValidMacId(macId);
 

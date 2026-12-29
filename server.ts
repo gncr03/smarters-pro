@@ -753,10 +753,14 @@ async function startServer() {
           }
         }
 
+        const isCountryLocked = /country is not allowed|country not allowed|country blocked|geo/i.test(
+          bodyLower
+        );
         const isGeoOrIpBlock =
           result.status === 403 &&
           (isCloudflare ||
             isEmptyBody ||
+            isCountryLocked ||
             /cloudflare|just a moment|attention required|vpn|proxy|country|geo|datacenter|hosting|not allowed|blocked|banned|whitelist|isp/i.test(
               bodyLower
             ));
@@ -766,11 +770,13 @@ async function startServer() {
 
         const errMsg =
           result.status === 403
-            ? isCloudflare
-              ? `IPTV sunucusu Cloudflare koruması nedeniyle web sunucu IP adresini engelliyor (HTTP 403). Android TV uygulaması doğrudan ev internetinizden bağlandığı için sorunsuz çalışır.`
-              : isGeoOrIpBlock
-                ? `IPTV sunucusu bulut/yurt dışı IP adresinden gelen bağlantıyı reddediyor (HTTP 403${tag})${detailSuffix}`
-                : `Sunucu erişimi reddetti (HTTP 403${tag})${detailSuffix}`
+            ? isCountryLocked
+              ? `IPTV hesabınızda ülke kilidi aktif (${detailSuffix ? detailSuffix.slice(3) : 'Country is not allowed'}). Web sunucusu yurt dışında (Avrupa/Belçika) olduğu için farklı bir internet ağı deneseniz de bağlantı reddedilir. Sağlayıcınızdan bu hatta Avrupa/Belçika (veya tüm ülkeler) iznini açmasını isteyin ya da doğrudan Android TV uygulamasını kullanın.`
+              : isCloudflare
+                ? `IPTV sunucusu Cloudflare koruması nedeniyle web sunucu IP adresini engelliyor (HTTP 403). Android TV uygulaması doğrudan ev internetinizden bağlandığı için sorunsuz çalışır.`
+                : isGeoOrIpBlock
+                  ? `IPTV sunucusu bulut/yurt dışı IP adresinden gelen bağlantıyı reddediyor (HTTP 403${tag})${detailSuffix}`
+                  : `Sunucu erişimi reddetti (HTTP 403${tag})${detailSuffix}`
             : `Sunucu yanıt hatası: HTTP ${result.status}${detailSuffix}`;
 
         res.status(result.status).json({
