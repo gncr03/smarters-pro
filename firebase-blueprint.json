@@ -7,8 +7,8 @@
       "properties": {
         "macAddress": {
           "type": "string",
-          "description": "Plain numeric/alphanumeric device number without colons (e.g. 05442233030) or legacy formatted MAC address (AA:BB:CC:DD:EE:FF).",
-          "minLength": 1,
+          "description": "Mixed alphanumeric device code containing both letters and digits without colons (e.g. GNCR2026A1, min 2 chars, max 128 chars) or legacy formatted MAC address (AA:BB:CC:DD:EE:FF).",
+          "minLength": 2,
           "maxLength": 128,
           "pattern": "^([0-9A-Z]+|([0-9A-F]{2}:){5}[0-9A-F]{2})$"
         },
@@ -58,8 +58,8 @@
       "properties": {
         "macId": {
           "type": "string",
-          "description": "Normalized alphanumeric device number or MAC document ID matching the parent MacDevice.",
-          "minLength": 1,
+          "description": "Normalized mixed letter+digit device code or legacy 12-hex MAC document ID matching the parent MacDevice.",
+          "minLength": 2,
           "maxLength": 128,
           "pattern": "^[0-9A-Z]+$"
         },

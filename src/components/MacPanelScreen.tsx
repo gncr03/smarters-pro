@@ -16,24 +16,30 @@ import {
   Play,
   Plus,
   Power,
+  RefreshCw,
+  Search,
   Server,
   ShieldCheck,
+  Shuffle,
   Trash2,
   Tv,
   Upload,
   X,
 } from 'lucide-react';
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {useSmarters} from '../context/SmartersContext';
 import {useTvBackHandler} from '../hooks/useTvRemoteNavigation';
 import {
   assignPlaylistToMac,
   deleteMacDeviceWithPlaylists,
   deleteMacPlaylist,
+  fetchOwnerMacDevices,
   formatExpiryDateTime,
   formatMacAddress,
   formatRemainingDuration,
+  generateRandomDeviceCode,
   isMacDeviceExpired,
+  isNumericOnlyDeviceId,
   isValidMacInput,
   normalizeMacId,
   registerOrUpdateMacDevice,
@@ -122,6 +128,8 @@ export function MacPanelScreen() {
   const [showPass, setShowPass] = useState(false);
   const [plM3uUrl, setPlM3uUrl] = useState('');
 
+  const [deviceSearch, setDeviceSearch] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
   const [copiedMac, setCopiedMac] = useState(false);
@@ -240,7 +248,10 @@ export function MacPanelScreen() {
     if (!firebaseUser) return;
     setFeedback(null);
     if (!isValidMacInput(newMacInput)) {
-      showNotice('err', 'Geçerli bir numara veya MAC adresi girin (örn: 05442233030).');
+      showNotice(
+        'err',
+        'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
+      );
       return;
     }
     const expiresAt = presetToExpiresAt(newDurationPreset, newCustomExpiry);
@@ -260,9 +271,9 @@ export function MacPanelScreen() {
       setSelectedMacId(macId);
       setAssignMacInput(displayMac);
       const expText = expiresAt ? ` (Bitiş: ${formatExpiryDateTime(expiresAt)})` : ' (Sınırsız)';
-      showNotice('ok', `${displayMac} numarası panele kaydedildi${expText}.`);
+      showNotice('ok', `${displayMac} kodu panele kaydedildi${expText}.`);
     } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Numara/MAC adresi kaydedilemedi.');
+      showNotice('err', err instanceof Error ? err.message : 'Kod/MAC adresi kaydedilemedi.');
     } finally {
       setBusy(false);
     }
@@ -320,7 +331,10 @@ export function MacPanelScreen() {
     const targetMac =
       assignMacInput.trim() || selectedDevice?.macAddress || newMacInput || deviceIdentity.macAddress;
     if (!isValidMacInput(targetMac)) {
-      showNotice('err', 'Geçerli bir numara veya MAC adresi girin (örn: 05442233030).');
+      showNotice(
+        'err',
+        'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
+      );
       return;
     }
 
@@ -352,7 +366,7 @@ export function MacPanelScreen() {
       setPlM3uUrl('');
       showNotice(
         'ok',
-        `${displayTarget} numarasına çalma listesi yüklendi ve cihazda otomatik aktif edildi.`
+        `${displayTarget} koduna çalma listesi yüklendi ve cihazda otomatik aktif edildi.`
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Çalma listesi yüklenemedi.');
@@ -481,6 +495,66 @@ export function MacPanelScreen() {
     setScreen(activeProfile ? 'dashboard' : 'login');
   };
 
+  const handleRefreshPanel = async () => {
+    if (!firebaseUser || refreshing) return;
+    setFeedback(null);
+    setRefreshing(true);
+    try {
+      const list = await fetchOwnerMacDevices(firebaseUser.uid);
+      setDevices(list);
+      try {
+        localStorage.setItem(
+          `gncrtv_mac_panel_devices_${firebaseUser.uid}`,
+          JSON.stringify(list)
+        );
+      } catch {
+        // Ignore quota errors
+      }
+      if (list.length > 0 && !list.some((d) => d.macId === selectedMacIdRef.current)) {
+        const own = list.find((d) => d.macId === deviceIdentity.macId);
+        setSelectedMacId(own ? own.macId : list[0].macId);
+      }
+      showNotice('ok', `Panel güncellendi (${list.length} kayıt yüklendi).`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Panel yenilenemedi.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const filteredDevices = useMemo(() => {
+    const rawQuery = deviceSearch.trim().toLowerCase();
+    const compactQuery = rawQuery.replace(/[^a-z0-9]/g, '');
+
+    const sorted = [...devices].sort((a, b) => {
+      const aCurrent = a.macId === deviceIdentity.macId ? 1 : 0;
+      const bCurrent = b.macId === deviceIdentity.macId ? 1 : 0;
+      if (aCurrent !== bCurrent) return bCurrent - aCurrent;
+      const aTime =
+        typeof a.updatedAt?.toMillis === 'function' ? a.updatedAt.toMillis() : 0;
+      const bTime =
+        typeof b.updatedAt?.toMillis === 'function' ? b.updatedAt.toMillis() : 0;
+      if (aTime !== bTime) return bTime - aTime;
+      return a.macAddress.localeCompare(b.macAddress, 'tr');
+    });
+
+    if (!rawQuery) return sorted;
+
+    return sorted.filter((dev) => {
+      const addrLower = dev.macAddress.toLowerCase();
+      const addrCompact = addrLower.replace(/[^a-z0-9]/g, '');
+      const labelLower = dev.label.toLowerCase();
+      const playlistLower = (dev.activePlaylist?.name || '').toLowerCase();
+      return (
+        addrLower.includes(rawQuery) ||
+        (compactQuery.length > 0 && addrCompact.includes(compactQuery)) ||
+        (compactQuery.length > 0 && dev.macId.toLowerCase().includes(compactQuery)) ||
+        labelLower.includes(rawQuery) ||
+        playlistLower.includes(rawQuery)
+      );
+    });
+  }, [devices, deviceSearch, deviceIdentity.macId]);
+
   const playerUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '/';
 
   return (
@@ -498,7 +572,7 @@ export function MacPanelScreen() {
           </button>
           <SmartersLogo compact />
           <span className="hidden md:inline-block text-xs font-semibold text-teal-400 tracking-wide uppercase">
-            MAC Yönetim Paneli
+            Kod / MAC Paneli
           </span>
         </div>
 
@@ -662,24 +736,87 @@ export function MacPanelScreen() {
               {/* LEFT: MAC Devices List + Add MAC Form */}
               <div className="lg:col-span-5 space-y-6">
                 <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
-                      <Tv className="w-4 h-4 text-teal-400" />
-                      Kayıtlı MAC Cihazları ({devices.length})
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-base font-bold text-white flex items-center gap-2 min-w-0">
+                      <Tv className="w-4 h-4 text-teal-400 shrink-0" />
+                      <span className="truncate">
+                        Kayıtlı Kodlar / MAC (
+                        {deviceSearch.trim()
+                          ? `${filteredDevices.length} / ${devices.length}`
+                          : devices.length}
+                        )
+                      </span>
                     </h2>
+                    <button
+                      type="button"
+                      disabled={refreshing}
+                      onClick={() => void handleRefreshPanel()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                      title="Listeyi Yenile"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                      />
+                      Yenile
+                    </button>
                   </div>
+
+                  {devices.length > 0 && (
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={deviceSearch}
+                        onChange={(e) => setDeviceSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && filteredDevices.length > 0) {
+                            e.preventDefault();
+                            setSelectedMacId(filteredDevices[0].macId);
+                          }
+                        }}
+                        placeholder="Kod, MAC, etiket veya liste ara..."
+                        aria-label="Kod veya MAC ara"
+                        className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                      />
+                      {deviceSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setDeviceSearch('')}
+                          aria-label="Aramayı temizle"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {devices.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 p-5 text-center text-xs text-slate-400">
-                      Henüz kayıtlı MAC adresi yok. Yukarıdan bu cihazı ekleyin veya
-                      aşağıdaki formdan yeni bir MAC adresi tanımlayın.
+                      Henüz kayıtlı kod veya MAC adresi yok. Yukarıdan bu cihazı ekleyin
+                      veya aşağıdaki formdan harf ve rakam içeren yeni bir kod tanımlayın.
+                    </div>
+                  ) : filteredDevices.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 p-5 text-center space-y-2.5">
+                      <div className="text-xs text-slate-400">
+                        <span className="font-semibold text-white">"{deviceSearch.trim()}"</span>{' '}
+                        ile eşleşen kod veya cihaz bulunamadı.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDeviceSearch('')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+                      >
+                        Aramayı Temizle
+                      </button>
                     </div>
                   ) : (
-                    <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                      {devices.map((dev) => {
+                    <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                      {filteredDevices.map((dev) => {
                         const isSelected = dev.macId === selectedMacId;
                         const isCurrent = dev.macId === deviceIdentity.macId;
                         const expired = isMacDeviceExpired(dev, nowTick);
+                        const isWeakNumeric = isNumericOnlyDeviceId(dev.macId);
                         return (
                           <div
                             key={dev.macId}
@@ -692,13 +829,18 @@ export function MacPanelScreen() {
                           >
                             <div className="flex items-start justify-between gap-3">
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-sm font-bold text-white">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono text-sm font-bold text-white break-all">
                                     {dev.macAddress}
                                   </span>
                                   {isCurrent && (
-                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-300">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-300 shrink-0">
                                       Bu Cihaz
+                                    </span>
+                                  )}
+                                  {isWeakNumeric && (
+                                    <span className="text-[10px] font-semibold text-amber-300 shrink-0">
+                                      · Eski (sadece rakam)
                                     </span>
                                   )}
                                 </div>
@@ -787,21 +929,37 @@ export function MacPanelScreen() {
                 <section className="rounded-2xl bg-[#0A0A0A] border border-white/10 p-5 space-y-4">
                   <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
                     <Plus className="w-4 h-4 text-sky-400" />
-                    Yeni Numara / MAC Adresi Tanımla
+                    Yeni Kod / MAC Adresi Tanımla
                   </h3>
                   <form onSubmit={handleRegisterDevice} className="space-y-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Numara veya MAC Adresi (çift nokta olmadan)
+                        Harf ve Rakam İçeren Kod (veya MAC)
                       </label>
-                      <input
-                        type="text"
-                        required
-                        value={newMacInput}
-                        onChange={(e) => setNewMacInput(e.target.value.toUpperCase())}
-                        placeholder="05442233030"
-                        className="w-full px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={newMacInput}
+                          onChange={(e) => setNewMacInput(e.target.value.toUpperCase())}
+                          placeholder="GNCR2026A1"
+                          className="flex-1 min-w-0 px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setNewMacInput(generateRandomDeviceCode(10))}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-teal-300 cursor-pointer whitespace-nowrap shrink-0"
+                          title="Rastgele güvenli kod üret"
+                        >
+                          <Shuffle className="w-3.5 h-3.5" />
+                          Üret
+                        </button>
+                      </div>
+                      {newMacInput.trim() && !isValidMacInput(newMacInput) && (
+                        <p className="text-[11px] text-amber-400 mt-1">
+                          Güvenlik için en az bir harf ve bir rakam kullanın (örn: GNCR2026A1).
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -1092,7 +1250,7 @@ export function MacPanelScreen() {
                     <div className="flex items-center gap-2">
                       <Upload className="w-4 h-4 text-sky-400" />
                       <h2 className="font-display text-base font-bold text-white">
-                        Numara / MAC Adresine Çalma Listesi Yükle
+                        Kod / MAC Adresine Çalma Listesi Yükle
                       </h2>
                     </div>
 
@@ -1125,16 +1283,32 @@ export function MacPanelScreen() {
                   <form onSubmit={handleAssignPlaylist} className="space-y-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        Hedef Numara / MAC Adresi (çift nokta olmadan)
+                        Hedef Kod / MAC Adresi (harf ve rakam, çift nokta olmadan)
                       </label>
-                      <input
-                        type="text"
-                        required
-                        value={assignMacInput}
-                        onChange={(e) => setAssignMacInput(e.target.value.toUpperCase())}
-                        placeholder="05442233030"
-                        className="w-full px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={assignMacInput}
+                          onChange={(e) => setAssignMacInput(e.target.value.toUpperCase())}
+                          placeholder="GNCR2026A1"
+                          className="flex-1 min-w-0 px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setAssignMacInput(generateRandomDeviceCode(10))}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-teal-300 cursor-pointer whitespace-nowrap shrink-0"
+                          title="Rastgele güvenli kod üret"
+                        >
+                          <Shuffle className="w-3.5 h-3.5" />
+                          Kod Üret
+                        </button>
+                      </div>
+                      {assignMacInput.trim() && !isValidMacInput(assignMacInput) && (
+                        <p className="text-[11px] text-amber-400 mt-1">
+                          Güvenlik için en az bir harf ve bir rakam kullanın (örn: GNCR2026A1).
+                        </p>
+                      )}
                     </div>
 
                     <div>

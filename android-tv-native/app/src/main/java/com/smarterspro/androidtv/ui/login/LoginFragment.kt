@@ -137,13 +137,13 @@ class LoginFragment : Fragment() {
             val raw = binding.etCustomMac.text?.toString().orEmpty().trim()
             val updated = mainActivity.app.macManager.setCustomMacAddress(raw)
             if (updated == null) {
-                binding.tvMacPanelStatus.text = "Geçerli bir numara girin (örn: 05442233030)."
+                binding.tvMacPanelStatus.text = "Hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1)."
                 return@setOnClickListener
             }
             mainActivity.app.macManager.clearLastSyncedSignature()
             binding.tvDeviceMac.text = updated.macAddress
             binding.macEditRow.visibility = View.GONE
-            binding.tvMacPanelStatus.text = "Numara (${updated.macAddress}) kaydedildi. Panelden çalma listesi çekiliyor..."
+            binding.tvMacPanelStatus.text = "Kod (${updated.macAddress}) kaydedildi. Panelden çalma listesi çekiliyor..."
             mainActivity.triggerMacSyncNow(forceReload = true)
         }
     }

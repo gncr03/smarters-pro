@@ -18,8 +18,8 @@ import java.util.Locale
 import java.util.TimeZone
 
 data class MacIdentity(
-    val macId: String,      // Normalized uppercase alphanumeric ID (1..128 chars), e.g. 05442233030
-    val macAddress: String  // Plain number (05442233030) or legacy AA:BB:CC:DD:EE:FF
+    val macId: String,      // Mixed letter+digit ID (e.g. GNCR2026A1) or legacy 12-hex MAC
+    val macAddress: String  // Plain mixed code (GNCR2026A1) or legacy AA:BB:CC:DD:EE:FF
 )
 
 data class MacActivePlaylist(
@@ -86,8 +86,8 @@ class MacDeviceManager(
     }
 
     fun setCustomMacAddress(raw: String): MacIdentity? {
+        if (!isValidMac(raw)) return null
         val clean = normalizeMacId(raw)
-        if (clean.isEmpty()) return null
         val formatted = formatMac(raw)
         prefs.edit().putString(KEY_MAC_ADDRESS, formatted).apply()
         clearCachedExpiry()
@@ -168,8 +168,8 @@ class MacDeviceManager(
     suspend fun fetchMacDevice(macId: String = getDeviceIdentity().macId): MacFetchResult =
         withContext(Dispatchers.IO) {
             val cleanMacId = normalizeMacId(macId)
-            if (cleanMacId.isEmpty() || cleanMacId.length > 128) {
-                return@withContext MacFetchResult.Error("Geçersiz numara veya MAC adresi.")
+            if (!isStrongMacId(cleanMacId)) {
+                return@withContext MacFetchResult.Error("Geçersiz kod. Hem harf hem rakam içeren bir kod girin.")
             }
 
             val projectId = BuildConfig.FIREBASE_PROJECT_ID
@@ -304,13 +304,30 @@ class MacDeviceManager(
         private const val KEY_MAX_SEEN_SERVER_MS = "max_seen_server_time_ms_v1"
         private val ALNUM_ONLY = Regex("[^0-9A-Z]")
         private val LEGACY_HEX_MAC = Regex("^[0-9A-F]{12}$")
+        private val HAS_LETTER = Regex("[A-Z]")
+        private val HAS_DIGIT = Regex("[0-9]")
 
         fun normalizeMacId(raw: String): String =
             raw.uppercase().replace(ALNUM_ONLY, "").take(128)
 
-        fun isValidMac(raw: String): Boolean {
+        fun isMixedLetterDigitCode(raw: String): Boolean {
             val clean = normalizeMacId(raw)
-            return clean.isNotEmpty() && clean.length <= 128
+            return clean.length in 2..128 &&
+                HAS_LETTER.containsMatchIn(clean) &&
+                HAS_DIGIT.containsMatchIn(clean)
+        }
+
+        fun isStrongMacId(macId: String): Boolean {
+            val clean = normalizeMacId(macId)
+            return isMixedLetterDigitCode(clean) || LEGACY_HEX_MAC.matches(clean)
+        }
+
+        fun isValidMac(raw: String): Boolean {
+            val trimmed = raw.trim().uppercase()
+            val clean = normalizeMacId(trimmed)
+            val isLegacyColon =
+                trimmed.contains(':') && clean.length == 12 && LEGACY_HEX_MAC.matches(clean)
+            return isMixedLetterDigitCode(raw) || isLegacyColon
         }
 
         fun formatMac(raw: String): String {

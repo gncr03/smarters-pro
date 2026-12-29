@@ -43,6 +43,29 @@ service cloud.firestore {
       return macId is string && macId.size() >= 1 && macId.size() <= 128 && macId.matches('^[0-9A-Z]+$');
     }
 
+    function isAlnumMixedCode(val) {
+      return val is string
+        && val.size() >= 2
+        && val.size() <= 128
+        && val.matches('^[0-9A-Z]+$')
+        && val.matches('.*[A-Z].*')
+        && val.matches('.*[0-9].*');
+    }
+
+    function isLegacyColonMac(val) {
+      return val is string
+        && val.size() == 17
+        && val.matches('^([0-9A-F]{2}:){5}[0-9A-F]{2}$');
+    }
+
+    function isLegacyHexMacId(macId) {
+      return macId is string && macId.size() == 12 && macId.matches('^[0-9A-F]{12}$');
+    }
+
+    function isStrongMacId(macId) {
+      return isAlnumMixedCode(macId) || isLegacyHexMacId(macId);
+    }
+
     function isValidActivePlaylist(pl) {
       return pl == null || (
         pl is map
@@ -160,17 +183,18 @@ service cloud.firestore {
 
     // Registered MAC devices
     match /macDevices/{macId} {
-      // Single-document lookup by exact device number/MAC ID allows TV/player auto-sync and expiry check without Google login on TV;
+      // Single-document lookup requires a mixed letter+digit code (or legacy 12-hex MAC) so plain phone numbers cannot be queried;
       // list/create/update/delete remain strictly restricted to verified owners and admins.
-      allow get: if isValidMacId(macId);
+      allow get: if isStrongMacId(macId);
 
       // Pillar 8: zero get()/exists() calls inside allow list
       allow list: if isVerifiedUser()
         && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
 
       allow create: if isVerifiedUser()
-        && isValidMacId(macId)
+        && isStrongMacId(macId)
         && isValidMacDevice(incoming())
+        && (isAlnumMixedCode(incoming().macAddress) || isLegacyColonMac(incoming().macAddress))
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

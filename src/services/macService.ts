@@ -19,8 +19,8 @@ import {db, handleFirestoreError, OperationType} from './firebase';
 const STORAGE_DEVICE_MAC = 'smarters_device_mac_v1';
 
 export interface DeviceIdentity {
-  macId: string; // Normalized uppercase alphanumeric ID (1..128 chars), e.g. 05442233030 or 02A43B9F12C8
-  macAddress: string; // Plain number (e.g. 05442233030) or legacy AA:BB:CC:DD:EE:FF
+  macId: string; // Mixed letter+digit ID (e.g. GNCR2026A1) or legacy 12-hex MAC ID
+  macAddress: string; // Plain mixed code (e.g. GNCR2026A1) or legacy AA:BB:CC:DD:EE:FF
 }
 
 export interface ActiveMacPlaylistSnapshot {
@@ -69,8 +69,13 @@ export interface AssignMacPlaylistInput {
 }
 
 const HEX_CHARS = '0123456789ABCDEF';
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // Excludes O/I to avoid confusion on TV remotes
+const CODE_DIGITS = '23456789'; // Excludes 0/1 to avoid confusion on TV remotes
+const CODE_MIXED = CODE_LETTERS + CODE_DIGITS;
 const MAC_ID_REGEX = /^[0-9A-Z]{1,128}$/;
 const LEGACY_HEX_MAC_REGEX = /^[0-9A-F]{12}$/;
+const HAS_LETTER_REGEX = /[A-Z]/;
+const HAS_DIGIT_REGEX = /[0-9]/;
 
 function randomBytes(length: number): Uint8Array {
   const bytes = new Uint8Array(length);
@@ -97,8 +102,49 @@ export function formatMacAddress(raw: string): string {
   return clean || trimmed;
 }
 
+export function isMixedLetterDigitCode(raw: string): boolean {
+  const clean = normalizeMacId(raw);
+  return (
+    clean.length >= 2 &&
+    clean.length <= 128 &&
+    HAS_LETTER_REGEX.test(clean) &&
+    HAS_DIGIT_REGEX.test(clean)
+  );
+}
+
+export function isLegacyColonMac(raw: string): boolean {
+  const trimmed = raw.trim().toUpperCase();
+  const clean = normalizeMacId(trimmed);
+  return trimmed.includes(':') && clean.length === 12 && LEGACY_HEX_MAC_REGEX.test(clean);
+}
+
+export function isNumericOnlyDeviceId(raw: string): boolean {
+  const clean = normalizeMacId(raw);
+  return clean.length > 0 && /^[0-9]+$/.test(clean);
+}
+
 export function isValidMacInput(raw: string): boolean {
-  return MAC_ID_REGEX.test(normalizeMacId(raw));
+  return isMixedLetterDigitCode(raw) || isLegacyColonMac(raw);
+}
+
+export function generateRandomDeviceCode(length = 10): string {
+  const safeLen = Math.max(6, Math.min(32, Math.floor(length)));
+  const bytes = randomBytes(safeLen + 4);
+  const chars: string[] = [];
+  // Guarantee at least 2 letters and 2 digits for readability & strength
+  chars.push(CODE_LETTERS[bytes[0] % CODE_LETTERS.length]);
+  chars.push(CODE_DIGITS[bytes[1] % CODE_DIGITS.length]);
+  for (let i = 2; i < safeLen; i++) {
+    chars.push(CODE_MIXED[bytes[i] % CODE_MIXED.length]);
+  }
+  // Fisher-Yates shuffle so letters/digits are mixed naturally
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = bytes[(i + 2) % bytes.length] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
 }
 
 function generateMacAddress(): string {
@@ -193,8 +239,10 @@ export async function registerOrUpdateMacDevice(params: {
   expiresAt?: number | null;
 }): Promise<string> {
   const macId = normalizeMacId(params.macAddress);
-  if (!MAC_ID_REGEX.test(macId)) {
-    throw new Error('Geçerli bir numara veya MAC adresi girin (örn: 05442233030).');
+  if (!isValidMacInput(params.macAddress)) {
+    throw new Error(
+      'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
+    );
   }
   const formattedMac = formatMacAddress(params.macAddress);
   const cleanLabel = (params.label.trim() || `Cihaz ${macId.slice(-4)}`).slice(0, 80);
@@ -471,6 +519,31 @@ export async function deleteMacDeviceWithPlaylists(
   }
 }
 
+function mapMacDeviceDoc(id: string, data: Record<string, unknown>): MacDeviceRecord {
+  return {
+    macId: id,
+    macAddress: String(data.macAddress || formatMacAddress(id)),
+    label: String(data.label || id),
+    status: data.status === 'suspended' ? 'suspended' : 'active',
+    ownerId: String(data.ownerId || ''),
+    activePlaylist: parseActivePlaylist(data.activePlaylist),
+    expiresAt: sanitizeExpiresAt(data.expiresAt),
+    createdAt: data.createdAt as Timestamp | undefined,
+    updatedAt: data.updatedAt as Timestamp | undefined,
+  };
+}
+
+export async function fetchOwnerMacDevices(ownerId: string): Promise<MacDeviceRecord[]> {
+  const path = 'macDevices';
+  try {
+    const q = query(collection(db, 'macDevices'), where('ownerId', '==', ownerId));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((d) => mapMacDeviceDoc(d.id, d.data()));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export function subscribeToOwnerMacDevices(
   ownerId: string,
   onData: (devices: MacDeviceRecord[]) => void,
@@ -481,20 +554,7 @@ export function subscribeToOwnerMacDevices(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: MacDeviceRecord[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          macId: d.id,
-          macAddress: String(data.macAddress || formatMacAddress(d.id)),
-          label: String(data.label || d.id),
-          status: data.status === 'suspended' ? 'suspended' : 'active',
-          ownerId: String(data.ownerId || ''),
-          activePlaylist: parseActivePlaylist(data.activePlaylist),
-          expiresAt: sanitizeExpiresAt(data.expiresAt),
-          createdAt: data.createdAt as Timestamp | undefined,
-          updatedAt: data.updatedAt as Timestamp | undefined,
-        };
-      });
+      const list = snapshot.docs.map((d) => mapMacDeviceDoc(d.id, d.data()));
       onData(list);
     },
     (error) => {
