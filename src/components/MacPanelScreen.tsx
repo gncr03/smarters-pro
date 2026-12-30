@@ -39,7 +39,6 @@ import {
   formatRemainingDuration,
   generateRandomDeviceCode,
   isMacDeviceExpired,
-  isNumericOnlyDeviceId,
   isValidMacInput,
   normalizeMacId,
   registerOrUpdateMacDevice,
@@ -249,10 +248,7 @@ export function MacPanelScreen() {
     if (!firebaseUser) return;
     setFeedback(null);
     if (!isValidMacInput(newMacInput)) {
-      showNotice(
-        'err',
-        'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
-      );
+      showNotice('err', 'Geçerli bir harf, numara veya MAC adresi girin.');
       return;
     }
     const expiresAt = presetToExpiresAt(newDurationPreset, newCustomExpiry);
@@ -332,10 +328,7 @@ export function MacPanelScreen() {
     const targetMac =
       assignMacInput.trim() || selectedDevice?.macAddress || newMacInput || deviceIdentity.macAddress;
     if (!isValidMacInput(targetMac)) {
-      showNotice(
-        'err',
-        'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
-      );
+      showNotice('err', 'Geçerli bir harf, numara veya MAC adresi girin.');
       return;
     }
 
@@ -425,10 +418,7 @@ export function MacPanelScreen() {
       normalizedNewMac.length > 0 && normalizedNewMac !== editingPlaylist.macId;
 
     if (!editMacInput.trim() || (isMacChanged && !isValidMacInput(editMacInput))) {
-      showNotice(
-        'err',
-        'Güvenlik için hem harf hem rakam içeren geçerli bir kod girin (örn: GNCR2026A1).'
-      );
+      showNotice('err', 'Geçerli bir harf, numara veya MAC adresi girin.');
       return;
     }
 
@@ -847,7 +837,6 @@ export function MacPanelScreen() {
                         const isSelected = dev.macId === selectedMacId;
                         const isCurrent = dev.macId === deviceIdentity.macId;
                         const expired = isMacDeviceExpired(dev, nowTick);
-                        const isWeakNumeric = isNumericOnlyDeviceId(dev.macId);
                         return (
                           <div
                             key={dev.macId}
@@ -867,11 +856,6 @@ export function MacPanelScreen() {
                                   {isCurrent && (
                                     <span className="text-[10px] font-semibold uppercase tracking-wide text-teal-300 shrink-0">
                                       Bu Cihaz
-                                    </span>
-                                  )}
-                                  {isWeakNumeric && (
-                                    <span className="text-[10px] font-semibold text-amber-300 shrink-0">
-                                      · Eski (sadece rakam)
                                     </span>
                                   )}
                                 </div>
@@ -965,32 +949,27 @@ export function MacPanelScreen() {
                   <form onSubmit={handleRegisterDevice} className="space-y-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Harf ve Rakam İçeren Kod (veya MAC)
+                        Kod / MAC Adresi (harf veya rakam serbest)
                       </label>
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
                           required
                           value={newMacInput}
-                          onChange={(e) => setNewMacInput(e.target.value.toUpperCase())}
-                          placeholder="GNCR2026A1"
+                          onChange={(e) => setNewMacInput(e.target.value)}
+                          placeholder="ahmet, 05442233030 veya Ev12"
                           className="flex-1 min-w-0 px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-sky-500"
                         />
                         <button
                           type="button"
                           onClick={() => setNewMacInput(generateRandomDeviceCode(10))}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-teal-300 cursor-pointer whitespace-nowrap shrink-0"
-                          title="Rastgele güvenli kod üret"
+                          title="Rastgele kod üret"
                         >
                           <Shuffle className="w-3.5 h-3.5" />
                           Üret
                         </button>
                       </div>
-                      {newMacInput.trim() && !isValidMacInput(newMacInput) && (
-                        <p className="text-[11px] text-amber-400 mt-1">
-                          Güvenlik için en az bir harf ve bir rakam kullanın (örn: GNCR2026A1).
-                        </p>
-                      )}
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -1314,32 +1293,27 @@ export function MacPanelScreen() {
                   <form onSubmit={handleAssignPlaylist} className="space-y-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        Hedef Kod / MAC Adresi (harf ve rakam, çift nokta olmadan)
+                        Hedef Kod / MAC Adresi (harf veya rakam serbest)
                       </label>
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
                           required
                           value={assignMacInput}
-                          onChange={(e) => setAssignMacInput(e.target.value.toUpperCase())}
-                          placeholder="GNCR2026A1"
+                          onChange={(e) => setAssignMacInput(e.target.value)}
+                          placeholder="ahmet, 05442233030 veya Ev12"
                           className="flex-1 min-w-0 px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                         />
                         <button
                           type="button"
                           onClick={() => setAssignMacInput(generateRandomDeviceCode(10))}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-teal-300 cursor-pointer whitespace-nowrap shrink-0"
-                          title="Rastgele güvenli kod üret"
+                          title="Rastgele kod üret"
                         >
                           <Shuffle className="w-3.5 h-3.5" />
                           Kod Üret
                         </button>
                       </div>
-                      {assignMacInput.trim() && !isValidMacInput(assignMacInput) && (
-                        <p className="text-[11px] text-amber-400 mt-1">
-                          Güvenlik için en az bir harf ve bir rakam kullanın (örn: GNCR2026A1).
-                        </p>
-                      )}
                     </div>
 
                     <div>
@@ -1517,22 +1491,22 @@ export function MacPanelScreen() {
             <form onSubmit={handleSaveEditPlaylist} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Kod / MAC Adresi (harf ve rakam, çift nokta olmadan)
+                  Kod / MAC Adresi (harf veya rakam serbest)
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
                     required
                     value={editMacInput}
-                    onChange={(e) => setEditMacInput(e.target.value.toUpperCase())}
-                    placeholder="GNCR2026A1"
+                    onChange={(e) => setEditMacInput(e.target.value)}
+                    placeholder="ahmet, 05442233030 veya Ev12"
                     className="flex-1 min-w-0 px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                   />
                   <button
                     type="button"
                     onClick={() => setEditMacInput(generateRandomDeviceCode(10))}
                     className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-teal-300 cursor-pointer whitespace-nowrap shrink-0"
-                    title="Rastgele güvenli kod üret"
+                    title="Rastgele kod üret"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
                     Kod Üret
@@ -1540,15 +1514,11 @@ export function MacPanelScreen() {
                 </div>
                 {normalizeMacId(editMacInput) !== editingPlaylist.macId &&
                   editMacInput.trim().length > 0 &&
-                  (isValidMacInput(editMacInput) ? (
+                  isValidMacInput(editMacInput) && (
                     <p className="text-[11px] text-sky-300 mt-1">
                       Liste yeni koda ({formatMacAddress(editMacInput)}) taşınacak ve eski koddaki yayın kapatılacak.
                     </p>
-                  ) : (
-                    <p className="text-[11px] text-amber-400 mt-1">
-                      Güvenlik için en az bir harf ve bir rakam kullanın (örn: GNCR2026A1).
-                    </p>
-                  ))}
+                  )}
               </div>
 
               <div>

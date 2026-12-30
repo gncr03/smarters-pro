@@ -137,7 +137,7 @@ class LoginFragment : Fragment() {
             val raw = binding.etCustomMac.text?.toString().orEmpty().trim()
             val updated = mainActivity.app.macManager.setCustomMacAddress(raw)
             if (updated == null) {
-                binding.tvMacPanelStatus.text = "Hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1)."
+                binding.tvMacPanelStatus.text = "Geçerli bir harf veya numara girin."
                 return@setOnClickListener
             }
             mainActivity.app.macManager.clearLastSyncedSignature()

@@ -90,14 +90,23 @@ function randomBytes(length: number): Uint8Array {
 }
 
 export function normalizeMacId(raw: string): string {
-  return raw.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 128);
+  return raw
+    .replace(/[ıİ]/g, 'I')
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .slice(0, 128);
 }
 
 export function formatMacAddress(raw: string): string {
-  const trimmed = raw.trim().toUpperCase();
-  const clean = normalizeMacId(trimmed);
-  if (trimmed.includes(':') && clean.length === 12 && LEGACY_HEX_MAC_REGEX.test(clean)) {
-    return clean.match(/.{1,2}/g)!.join(':');
+  const trimmed = raw.trim();
+  const clean = trimmed
+    .replace(/ı/g, 'i')
+    .replace(/İ/g, 'I')
+    .replace(/[^0-9A-Za-z]/g, '')
+    .slice(0, 128);
+  const upper = clean.toUpperCase();
+  if (trimmed.includes(':') && clean.length === 12 && LEGACY_HEX_MAC_REGEX.test(upper)) {
+    return upper.match(/.{1,2}/g)!.join(':');
   }
   return clean || trimmed;
 }
@@ -124,7 +133,7 @@ export function isNumericOnlyDeviceId(raw: string): boolean {
 }
 
 export function isValidMacInput(raw: string): boolean {
-  return isMixedLetterDigitCode(raw) || isLegacyColonMac(raw);
+  return MAC_ID_REGEX.test(normalizeMacId(raw));
 }
 
 export function generateRandomDeviceCode(length = 10): string {
@@ -240,9 +249,7 @@ export async function registerOrUpdateMacDevice(params: {
 }): Promise<string> {
   const macId = normalizeMacId(params.macAddress);
   if (!isValidMacInput(params.macAddress)) {
-    throw new Error(
-      'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
-    );
+    throw new Error('Geçerli bir harf, numara veya MAC adresi girin.');
   }
   const formattedMac = formatMacAddress(params.macAddress);
   const cleanLabel = (params.label.trim() || `Cihaz ${macId.slice(-4)}`).slice(0, 80);
@@ -426,9 +433,7 @@ export async function updateMacPlaylist(params: {
 
   if (isMoving) {
     if (!isValidMacInput(rawTarget)) {
-      throw new Error(
-        'Güvenlik için hem harf hem rakam içeren bir kod girin (örn: GNCR2026A1).'
-      );
+      throw new Error('Geçerli bir harf, numara veya MAC adresi girin.');
     }
     if (!params.ownerId) {
       throw new Error('Kod/MAC değiştirmek için oturum bilgisi gereklidir.');

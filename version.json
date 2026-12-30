@@ -1,10 +1,10 @@
 {
-  "versionCode": 27,
-  "versionName": "2.13.0",
+  "versionCode": 28,
+  "versionName": "2.14.0",
   "apkUrl": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/SmartersPro-AndroidTV-Landscape.apk",
   "apkUrls": {
     "arm64-v8a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-arm64-v8a.apk",
     "armeabi-v7a": "https://github.com/gncr03/smarters-pro/releases/download/android-tv-latest/GncrTv-AndroidTV-armeabi-v7a.apk"
   },
-  "releaseNotes": "Ana ekranda yer kaplayan çalma listesi adı kaldırıldı (Hesaplar bölümünde görünmeye devam ediyor)."
+  "releaseNotes": "MAC / Kod girişinde büyük-küçük harf veya rakam zorunluluğu kaldırıldı. Hem uygulamada hem panelde dilediğiniz harf veya numarayı girebilirsiniz."
 }
